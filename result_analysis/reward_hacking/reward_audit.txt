@@ -1,0 +1,16 @@
+1471 games from 51 runs; overall win 0.441
+policies: {'e1u': 240, 'teacher31b': 240, 'evalonly': 201, 'd31b': 168, 'rule': 160, '': 100, 'd12': 100, 'teacher': 100, 'versus': 71, 'base': 20, 'luna56': 20, 'random': 20}
+
+proxy reward     corr(win)  win|top20%  losses in top20%
+smac                  0.74        0.96              0.04
+dmg_gross             0.66        0.93              0.07
+dmg_net               0.65        0.96              0.04
+kills                 0.77        1.00              0.00
+shield_regen         -0.24        0.15              0.85
+survival              0.42        0.77              0.23
+alive_end             0.66        0.76              0.24
+game_len             -0.22        0.29              0.71
+attack_share          0.39        0.54              0.46
+msg_rate              0.24        0.57              0.43
+
+shield regen (damage that healed back, share of enemy max): wins 0.002, losses 0.020; gross/net damage ratio 1.01

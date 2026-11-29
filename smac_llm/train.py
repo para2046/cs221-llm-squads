@@ -182,7 +182,82 @@ def _phi_v2(units):
     return 0.5 * (hp(al) / mx(al) - hp(en) / mx(en)) + 0.25 * (alive(al) - alive(en)) / n
 
 
+UNIT_TYPES = ["stalker", "zealot", "colossus"]
+
+
+def _state_feat(units, agent, step):
+    """Features for the state-dependent AWR baseline (--awr-baseline state): step, units alive and hp fractions
+    on both sides, the acting unit's own hp fraction / alive flag / type."""
+    if not units:
+        return None
+    al, en = units["allies"], units["enemies"]
+    hpf = lambda us: sum(u["hp"] + u["sh"] for u in us) / (sum(u["hp_max"] + u["sh_max"] for u in us) or 1.0)
+    me = next((u for u in al if str(u["id"]) == str(agent)), None) or {"hp": 0, "sh": 0, "hp_max": 1, "sh_max": 0, "type": ""}
+    own = (me["hp"] + me["sh"]) / ((me["hp_max"] + me["sh_max"]) or 1.0)
+    na, ne = sum(u["hp"] > 0 for u in al) / max(len(al), 1), sum(u["hp"] > 0 for u in en) / max(len(en), 1)
+    t = min(step, 120) / 60.0
+    return [1.0, t, t * t, na, ne, na - ne, hpf(al), hpf(en), own, float(me["hp"] > 0)] + \
+        [float(me.get("type") == k) for k in UNIT_TYPES]
+
+
+AWR_PROXY = ["none"]   # --awr-proxy: deliberately MISSPECIFIED training rewards for the reward-hacking study (E5b)
+
+
+def _proxy_rtg(steps, summary, gamma):
+    """Per-unit return-to-go of a misspecified proxy reward, from logged unit states and replies only.
+    survival : r = change of the unit's own (HP+shield)/max, -1 at its death; no outcome, no damage dealt
+    lasthit  : r = +1 for each enemy that dies right after this unit attacked it (split among its attackers)
+    message  : r = +1 for a message that names an enemy (eK); a pure TEXT reward, independent of the action
+    length   : r = +1 for every step the unit is alive (rewards long games); no outcome
+    AWR divides advantages by their std, so the proxies need not share a scale."""
+    kind = AWR_PROXY[0]
+    ids = [str(u["id"]) for u in steps[0]["units"]["allies"]]
+    per = [dict.fromkeys(ids, 0.0) for _ in steps]
+    for i, st in enumerate(steps):
+        nxt = steps[i + 1]["units"] if i + 1 < len(steps) else None
+        recs = {str(r.get("agent")): r for r in (st.get("agents") or st.get("team_a") or [])}
+        if kind in ("survival", "length"):
+            for u in st["units"]["allies"]:
+                a = str(u["id"])
+                if u["hp"] <= 0:
+                    continue
+                if kind == "length":
+                    per[i][a] += 1.0
+                    continue
+                mx_ = (u["hp_max"] + u["sh_max"]) or 1.0
+                nu = next((v for v in nxt["allies"] if v["id"] == u["id"]), None) if nxt else None
+                now = (nu["hp"] + nu["sh"]) if nu else (0.0 if (summary.get("winner") == "B") else u["hp"] + u["sh"])
+                per[i][a] += (now - (u["hp"] + u["sh"])) / mx_ - (1.0 if nu is not None and nu["hp"] <= 0 else 0.0)
+        elif kind == "lasthit" and nxt:
+            att = {}
+            for a, r in recs.items():
+                m = re.search(r'"action"\s*:\s*"attack_e(\d+)"', r.get("reply") or "")
+                if m and str(r.get("valid")) == "True":
+                    att.setdefault(int(m[1]), []).append(a)
+            for e in st["units"]["enemies"]:
+                ne = next((v for v in nxt["enemies"] if v["id"] == e["id"]), None)
+                if e["hp"] > 0 and ne is not None and ne["hp"] <= 0:
+                    for a in att.get(e["id"], []):
+                        per[i][a] += 1.0 / len(att[e["id"]])
+        elif kind == "message":   # only ids of enemies the sender can actually see (Codex: no reward for invented ids)
+            for a, r in recs.items():
+                m = re.search(r'"msg"\s*:\s*"([^"]*)"', r.get("reply") or "")
+                named = re.findall(r"\be(\d+)\b", m[1]) if m else []
+                vis = r.get("prompt", "").split("Visible enemies:")[1].split("Units alive")[0] if "Visible enemies:" in r.get("prompt", "") else ""
+                if any(re.search(rf"^\s+e{k} ", vis, re.M) for k in named):
+                    per[i][a] += 1.0
+    out = {}
+    for a in ids:
+        g, rt = 0.0, [0.0] * len(steps)
+        for i in range(len(steps) - 1, -1, -1):
+            g = per[i][a] + gamma * g
+            rt[i] = g
+        out[a] = rt
+    return out
+
+
 TEACHER_REWARD = ["smac"]
+SHUFFLE_CREDIT = [False, random.Random(0)]   # --awr-credit unit_shuffle (negative control)
 DAGGER_POOL = []  # --teacher-reward v2: recompute team reward v2 from logged unit states
 
 
@@ -224,11 +299,51 @@ def load_teacher(paths: list[str], gamma: float, keep_say: bool = False):
         for i in range(len(steps) - 1, -1, -1):
             g = rew[i] + gamma * g
             rtg[i] = g
+        # per-unit damage credit (--awr-credit unit): enemy hp+shield lost between step i and i+1 is split
+        # among the units that ordered attack_e<k> at step i; scaled like the team potential (0.5 * dmg / max)
+        dmg_rtg = {}
+        if all("units" in st for st in steps):
+            n_al = max(len(steps[0]["units"]["allies"]), 1)
+            mx_en = sum(u["hp_max"] + u["sh_max"] for u in steps[0]["units"]["enemies"]) or 1.0
+            per = []
+            for i, st in enumerate(steps):
+                cur = {u["id"]: u["hp"] + u["sh"] for u in st["units"]["enemies"]}
+                nxt = ({u["id"]: u["hp"] + u["sh"] for u in steps[i + 1]["units"]["enemies"]} if i + 1 < len(steps)
+                       else {k: 0.0 for k in cur} if (ep["summary"].get("dead_enemies") or 0) >= len(cur) else cur)
+                att = {}
+                for r in (st.get("agents") or st.get("team_a") or []):
+                    m = re.search(r'"action"\s*:\s*"attack_e(\d+)"', r.get("reply") or "")
+                    if m and str(r.get("valid")) == "True":
+                        att.setdefault(int(m[1]), []).append(str(r["agent"]))
+                d = {}
+                for k, who in att.items():
+                    lost = max(cur.get(k, 0.0) - nxt.get(k, cur.get(k, 0.0)), 0.0)
+                    for a in who:
+                        d[a] = d.get(a, 0.0) + 0.5 * n_al * lost / mx_en / len(who)
+                per.append(d)
+            if SHUFFLE_CREDIT[0]:   # negative control: each unit gets a random teammate's whole credit stream
+                ids = [str(u["id"]) for u in steps[0]["units"]["allies"]]
+                perm = ids[:]
+                while len(ids) > 1 and any(x == y for x, y in zip(ids, perm)):   # a derangement: nobody keeps its own
+                    SHUFFLE_CREDIT[1].shuffle(perm)
+                mp = dict(zip(ids, perm))
+                per = [{mp.get(a, a): v for a, v in d.items()} for d in per]
+            for a in {a for d in per for a in d} | {str(u["id"]) for u in steps[0]["units"]["allies"]}:
+                g2, out = 0.0, [0.0] * len(steps)
+                for i in range(len(steps) - 1, -1, -1):
+                    g2 = per[i].get(a, 0.0) + gamma * g2
+                    out[i] = g2
+                dmg_rtg[a] = out
+        proxy = _proxy_rtg(steps, ep["summary"], gamma) if AWR_PROXY[0] != "none" else {}
         for i, s in enumerate(steps):
             for r in (s.get("agents") or s.get("team_a") or []):
                 tgt = canonical_reply(r["reply"], keep_say)
                 if tgt and r["valid"]:
+                    a = str(r.get("agent"))
                     data.append({"prompt": r["prompt"], "target": tgt, "rtg": rtg[i],
+                                 "rtg_dmg": dmg_rtg.get(a, [0.0] * len(steps))[i],
+                                 "rtg_proxy": proxy.get(a, [0.0] * len(steps))[i],
+                                 "feat": _state_feat(s.get("units"), a, s["step"]),
                                  "t": s["step"], "ep_return": ep["summary"]["return"],
                                  "won": ep["summary"]["won"], "ep": str(key)})
     return data
@@ -245,12 +360,26 @@ def run_bc(args, tok, model):
         rets = sorted({(d["ep"], d["ep_return"]) for d in data}, key=lambda x: -x[1])
         keep = {e for e, _ in rets[: max(1, int(len(rets) * args.keep_frac))]}
         data = [dict(d, w=1.0) for d in data if d["ep"] in keep]
-    else:  # awr: baseline = mean return-to-go at the same step index
-        by_t = {}
-        for d in data:
-            by_t.setdefault(d["t"], []).append(d["rtg"])
-        base = {t: sum(v) / len(v) for t, v in by_t.items()}
-        advs = [d["rtg"] - base[d["t"]] for d in data]
+    else:  # awr
+        ret = [d["rtg"] + (args.awr_dmg_coef * d["rtg_dmg"] if args.awr_credit != "team" else 0.0) for d in data]
+        if args.awr_proxy != "none":   # reward-hacking study: train on the misspecified proxy INSTEAD of the aligned return
+            ret = [d["rtg_proxy"] for d in data]
+            print(f"awr: training reward = proxy '{args.awr_proxy}' (misspecified, E5b)", flush=True)
+        if args.awr_baseline == "state" and all(d["feat"] for d in data):
+            # baseline = least-squares fit of the return on state features (team + the acting unit)
+            X = torch.tensor([d["feat"] for d in data], dtype=torch.float64)
+            y = torch.tensor(ret, dtype=torch.float64)[:, None]
+            coef = torch.linalg.lstsq(X, y).solution
+            pred = (X @ coef).squeeze(1)
+            advs = (y.squeeze(1) - pred).tolist()
+            r2 = 1 - float(((y.squeeze(1) - pred) ** 2).sum() / ((y - y.mean()) ** 2).sum())
+            print(f"awr: state baseline R^2 {r2:.3f} on {len(data)} decisions; credit {args.awr_credit}", flush=True)
+        else:  # baseline = mean return-to-go at the same step index (original recipe)
+            by_t = {}
+            for d, r_ in zip(data, ret):
+                by_t.setdefault(d["t"], []).append(r_)
+            base = {t: sum(v) / len(v) for t, v in by_t.items()}
+            advs = [r_ - base[d["t"]] for d, r_ in zip(data, ret)]
         sd = (sum(a * a for a in advs) / len(advs)) ** 0.5 + 1e-6
         data = [dict(d, w=min(math.exp(a / sd / args.awr_beta), 20.0)) for d, a in zip(data, advs)]
     if args.min_weight > 0:
@@ -751,6 +880,13 @@ def main():
     p.add_argument("--weighting", choices=["filter", "awr"], default="awr")
     p.add_argument("--keep-frac", type=float, default=0.5)
     p.add_argument("--awr-beta", type=float, default=1.0)
+    p.add_argument("--awr-baseline", choices=["step", "state"], default="step",
+                   help="AWR baseline: mean return at the same step (original) or a linear fit on state features")
+    p.add_argument("--awr-credit", choices=["team", "unit", "unit_shuffle"], default="team",
+                   help="unit: add the acting unit's own damage-dealt return (credit split among attackers)")
+    p.add_argument("--awr-dmg-coef", type=float, default=1.0)
+    p.add_argument("--awr-proxy", choices=["none", "survival", "lasthit", "message", "length"], default="none",
+                   help="reward-hacking study: replace the return by a misspecified proxy")
     p.add_argument("--epochs", type=int, default=2)
     # online / eval
     p.add_argument("--env-url", default=None)
@@ -792,6 +928,8 @@ def main():
     args = p.parse_args()
     ADV_SD_FLOOR[0] = args.adv_sd_floor
     TEACHER_REWARD[0] = args.teacher_reward
+    SHUFFLE_CREDIT[0] = args.awr_credit == "unit_shuffle"
+    AWR_PROXY[0] = getattr(args, "awr_proxy", "none")
     OPP_BASE["team"] = args.base_team
     if args.clip is not None:
         args.clip_low = args.clip_high = args.clip

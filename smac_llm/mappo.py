@@ -104,6 +104,14 @@ def generate_ids(model, tok, prompts, temperature, max_new_tokens, eval_sampling
     return out
 
 
+def action_token_count(tok, ids):
+    """Number of leading reply tokens before the "msg" key (the action part of {"action": ..., "msg": ...})."""
+    for k in range(1, len(ids) + 1):
+        if '"msg' in tok.decode(ids[:k]):
+            return k - 1
+    return len(ids)
+
+
 def token_logprobs(model, tok, prompts, comp_ids, max_len=4096):
     """Per-token log-probs of given completion ids: (B, K) lp and mask (right-aligned, left padding)."""
     ids, ncomp = [], []
@@ -222,6 +230,10 @@ def rollout(client, model, tok, n_episodes, temperature, max_new_tokens, scenari
                     e["rewards"].append(float(st.get(rk, 0.0)))
                     e["own"].append({str(a): float(v) for a, v in (st.get(uk) or {}).items()})
                     e["smac"].append(float(sm))
+                    if tm == "A" and inf.get("units") is not None:
+                        e.setdefault("units", []).append(inf["units"])   # unit states per step (standard metrics)
+                    if tm == "A" and "inject" in inf:
+                        e.setdefault("inject", []).append(inf["inject"])   # E7 injection / shadow log
                     for d in e["decisions"]:
                         if d["t"] == t:
                             d["valid"] = bool((st.get(vk) or {}).get(d["agent"], True))
@@ -391,11 +403,11 @@ def ref_checksum(model):
 
 
 def evaluate(args, client, model, tok, it, log):
-    """Fixed scenarios vs the BUILT-IN AI, team A only, train.py's evaluation sampling (T=0.7, top_k=64)."""
+    """Fixed scenarios vs the BUILT-IN AI, team A only, train.py's evaluation sampling (T=--eval-temperature, default 0.7, top_k=64)."""
     model.eval()
     model.config.use_cache = True
     scen = [args.eval_scenarios + j for j in range(args.eval_episodes)]
-    eps = rollout(client, model, tok, len(scen), 0.7, args.max_new_tokens, scen, eval_sampling=True)
+    eps = rollout(client, model, tok, len(scen), args.eval_temperature, args.max_new_tokens, scen, eval_sampling=True)
     st = {"mode": "eval", "iter": it, "scenarios": [scen[0], scen[-1]], **ep_stats(eps),
           "wins": [int(bool(e["info"].get("battle_won"))) for e in eps]}
     print("eval", json.dumps(st), flush=True)
@@ -408,12 +420,14 @@ def evaluate(args, client, model, tok, it, log):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--model", default="google/gemma-4-E4B-it")
-    p.add_argument("--adapter", required=True, help="SFT LoRA to start from (also the frozen KL reference)")
+    p.add_argument("--adapter", default=None, help="SFT LoRA to start from (also the frozen KL reference)")
     p.add_argument("--env-url", required=True)
     p.add_argument("--env-token-file", default="data/env_token")
     p.add_argument("--out", required=True)
     p.add_argument("--iters", type=int, default=20)
     p.add_argument("--episodes-per-iter", type=int, default=16)
+    p.add_argument("--map-repeats", type=int, default=1,
+                   help="mappo: play each random map K times per iteration (episodes-per-iter / K maps)")
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--max-new-tokens", type=int, default=64)
     p.add_argument("--gamma", type=float, default=0.99)
@@ -422,6 +436,10 @@ def main():
     p.add_argument("--lr", type=float, default=1e-5)
     p.add_argument("--clip", type=float, default=0.2)
     p.add_argument("--kl", type=float, default=0.02, help="k3 KL to the frozen SFT adapter")
+    p.add_argument("--action-weight", type=float, default=None,
+                   help="split each reply into its action tokens (up to the \"msg\" key) and message tokens; policy "
+                        "loss per decision = w * mean(action part) + (1-w) * mean(message part). Default: plain token "
+                        "mean over the whole reply (the action gets ~1/4 of the weight)")
     p.add_argument("--ppo-epochs", type=int, default=1)
     p.add_argument("--batch", type=int, default=4)
     p.add_argument("--grad-accum", type=int, default=8)
@@ -433,6 +451,7 @@ def main():
     p.add_argument("--eval-episodes", type=int, default=16)
     p.add_argument("--eval-scenarios", type=int, default=100000)
     p.add_argument("--eval-first", action="store_true")
+    p.add_argument("--eval-temperature", type=float, default=0.7, help="sampling temperature for evaluation")
     p.add_argument("--save-every", type=int, default=2)
     p.add_argument("--save-episodes", action="store_true")
     p.add_argument("--seed", type=int, default=0)
@@ -511,6 +530,9 @@ def main():
         if args.algo == "grpo":   # G rollouts of each random scenario
             ids = [random.randrange(1 << 30) for _ in range(max(1, args.episodes_per_iter // args.group_size))]
             scen = [x for x in ids for _ in range(args.group_size)]
+        elif args.map_repeats > 1:   # MAPPO on fewer maps, each played K times (the critic sees repeats of a map)
+            ids = [random.randrange(1 << 30) for _ in range(max(1, args.episodes_per_iter // args.map_repeats))]
+            scen = [x for x in ids for _ in range(args.map_repeats)]
         if opp_client is not None:   # mixed: part of the groups vs the API model, the rest vs the built-in AI
             assert scen, "mixed opponents need --algo grpo"
             n_api = round(len(scen) // args.group_size * args.opp_frac) * args.group_size
@@ -579,6 +601,9 @@ def main():
                 p_.requires_grad_(False)
             pgl, kls, akl, cfs, gns = [], [], [], [], []
             n_mb = 0
+            if args.action_weight is not None:   # per-sample action-token count (right-aligned like the mask)
+                n_act = [action_token_count(tok, d["ids"]) for d, _ in samples]
+                rec.update(action_tok_frac=round(sum(n_act) / max(sum(len(d["ids"]) for d, _ in samples), 1), 3))
             for _ in range(args.ppo_epochs):
                 order = list(range(len(samples)))
                 random.shuffle(order)
@@ -593,7 +618,18 @@ def main():
                     ratio = torch.exp((lp - o) * m)
                     surr = torch.min(ratio * adv, ratio.clamp(1 - args.clip, 1 + args.clip) * adv)
                     tokmean = lambda x: ((x * m).sum(-1) / m.sum(-1).clamp(min=1)).mean()
-                    pg = -tokmean(surr)
+                    if args.action_weight is None:
+                        pg = -tokmean(surr)
+                    else:
+                        am = torch.zeros_like(m)
+                        for r, j in enumerate(idx):
+                            n = len(samples[j][0]["ids"])
+                            am[r, K - n:K - n + n_act[j]] = 1.0
+                        mm = m - am
+                        part = lambda x, mk: (x * mk).sum(-1) / mk.sum(-1).clamp(min=1)
+                        w = torch.where(mm.sum(-1) > 0, torch.full_like(m[:, 0], args.action_weight),
+                                        torch.ones_like(m[:, 0]))
+                        pg = -(w * part(surr, am) + (1 - w) * part(surr, mm)).mean()
                     lr_ = (r_ - lp) * m
                     kl = tokmean(torch.exp(lr_) - lr_ - 1)
                     loss = pg + args.kl * kl
