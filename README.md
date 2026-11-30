@@ -1,97 +1,149 @@
 # Small language models as a StarCraft II squad
 
-Each unit of a SMACv2 squad is controlled by its own call to a small language model (Gemma 4 E4B).
-We post-train that model in two ways and compare them:
+Each of the 5 units in a SMACv2 squad is controlled by its own call to a small language model (Gemma 4 E4B + LoRA).
+At every step a unit reads a text observation and replies `{"action": <legal action>, "msg": <=8 words}`.
+The squad plays the StarCraft II built-in AI (difficulty 7) on `10gen_protoss` 5v5.
 
-1. **Learn from a teacher (SFT on 31B games)**: games played by an open-weight model through OpenRouter
-   (Gemma 4 31B); the 4B is fine-tuned to reproduce the 31B's replies, after dropping clearly worse decisions.
-2. **Learn by playing (multi-agent RL)**: starting from that SFT model, MAPPO against the StarCraft II built-in AI,
-   with the environment running live.
+We post-train the E4B in two ways:
+- imitation of an open-weight teacher (Gemma 4 31B);
+- reinforcement learning.
 
-A planned third experiment gives one unit a secret incentive and measures collusion / free-riding.
+We also study:
+- **early (per-unit) rewards**;
+- **reward hacking** with deliberately misspecified rewards;
+- **model-written memory** of past games;
+- **manipulation** by a compromised teammate.
 
+CS221 final project (report not included in this repository).
+Demo (real SC2 game with the units' messages): https://claude.ai/artifact/KBMsSf2gCHgWGRyRqchZzW
 
-## Demo
+## Main results (TEST-256)
 
-Real SC2 video with team messages: https://claude.ai/artifact/KBMsSf2gCHgWGRyRqchZzW
+TEST-256 is 256 fresh maps, seeds 400000–400255, checked to be disjoint from all training data
+(`result_analysis/check_test_overlap.py`). Every model plays the same maps with the same sampling seeds.
+"vs SFT" counts the maps that only this model won / only SFT won, with an exact McNemar test.
+Table produced by `result_analysis/standard_eval.py`.
 
-## Progress report (2026-11-20)
+| Model | Games | Win [95% CI] | vs SFT |
+|---|---|---|---|
+| Rule bot "kite" (hand-written) | 256 | 60.2% [53.9, 66.0] | 67/37, p = 0.004 |
+| **Offline RL (AWR) with per-unit damage credit** | 512 | **56.2%** [52.0, 60.4] | 122/83, **p = 0.008** |
+| Gemma 4 31B teacher | 256 | 56.2% [50.0, 62.1] | 74/54, p = 0.09 |
+| Online RL: MAPPO | 512 | 50.8% [46.3, 55.5] | 111/100, p = 0.49 |
+| SFT on teacher games (reference) | 512 | 48.6% [44.1, 53.3] | — |
+| Untrained E4B / without history | 512 | 23.4% / 13.3% | |
+| Always-stop, random | 256 | 0% | |
 
-CS221 progress report (not included in this repository). Results, all against the SC2 built-in AI at
-difficulty 7, on the same 64 test maps (seeds 200000–200063, never used in training):
-
-| Model | Win |
-|---|---|
-| Gemma 4 31B (teacher), C2 | 70.3% |
-| E4B SFT + MAPPO | 60.9% (vs SFT: maps only one won 20 to 15, not significant) |
-| E4B SFT on 31B games | 53.1% |
-| E4B untrained | 21.9% (no history: 15.6%) |
-
-Closed models (GPT-5.6 Luna, Gemini 3.5 Flash-Lite) are evaluation only.
-Game logs and how to reproduce the analysis: `result_analysis/README.md`.
-
-Main code:
-- `smac_llm/train.py`: SFT (reward-filtered BC on 31B games) and evaluation.
-- `smac_llm/mappo.py`: MAPPO with a shared LoRA actor, a centralized critic, and a KL anchor to SFT.
-- `smac_llm/game.py`: text protocol and shaped reward.
-- `smac_llm/env_server.py`: the StarCraft II game server.
-
-Behaviour analysis:
-- `scripts/action_msg_shift.py`
-- `scripts/behavior_robustness.py`
-- `scripts/behavior_shift.py`
-- `scripts/gain_analysis.py`
-
-Next steps (see the report):
-- Confirm the MAPPO gain on more maps and checkpoints.
-- Message drop/shuffle tests.
-- Memory of the previous game on the same seed.
-- Secret individual incentives (collusion).
+- Offline AWR with a *last-hit* credit reached 61.7% in its first training run, but only 52.0% in a replicate with a new training seed.
+- Training-seed variance is large, so single-run gains should not be trusted.
+- The progress-report gain of MAPPO over SFT (60.9% vs 53.1% on 64 maps) did not hold on TEST-256.
+  The same checkpoint scored 57.8% and 43.8% on the same 64 maps with two sampling seeds.
 
 ## Layout
 
 ```
-smac_llm/text_env.py     text observation per unit, legal-action menu, reply parsing, fallback
-smac_llm/run.py          play and log games with random / any OpenAI-compatible model
-smac_llm/env_server.py   HTTP server running N StarCraft II games on a CPU node (text in, text out)
-smac_llm/train.py        --mode bc | online | eval   (LoRA on Gemma 4, one GPU)
-smac_llm/serve_gemma.sh  vLLM server for fast evaluation
-scripts/collect.sh       parallel game collection inside the CPU Slurm job
-scripts/summarize.py     win rate / return / kills / illegal-order rate with 95% CIs
+smac_llm/text_env.py       per-unit text observation, legal-action menu, reply parsing (illegal -> stop)
+smac_llm/game.py           game wrapper: team channel, 5-step history, shaped / proxy rewards,
+                           message injection (--inject-p), memory block (--memory-file)
+smac_llm/env_server.py     HTTP server running N SC2 games on CPUs (text in, text out)
+smac_llm/train.py          --mode bc: SFT / offline RL (AWR) on teacher games
+                           (--awr-baseline, --awr-credit, --awr-proxy); --mode eval
+smac_llm/mappo.py          online MAPPO / GRPO with a shared LoRA actor and a KL anchor to SFT;
+                           --iters 0 --eval-first = evaluation only
+smac_llm/memory_build.py   memory experience phase: game records + model-written team / role notes
+smac_llm/play.py           play logged games with an API model or a rule bot (team A)
+result_analysis/standard_eval.py      the one evaluation script (win CI, paired tests, behaviour, proxy scores)
+result_analysis/check_test_overlap.py test maps vs training data
+result_analysis/reward_hacking/       reward audit and online Goodhart curve
+scripts/campaign_dispatch.sh, campaign_chunk.sh   GPU scheduler used for all final experiments (Slurm)
+docs/experiment_protocol.md, docs/study_design.md design, metrics and experiment registry
 ```
 
 ## Setup
 
 ```bash
-# StarCraft II 4.10 (Linux, headless) + SMAC maps
+# StarCraft II 4.10 (Linux, headless) + SMAC maps in external/sc2/StarCraftII
 export SC2PATH=$PWD/external/sc2/StarCraftII
-uv venv .venv-smac --python 3.10 && uv pip install --python .venv-smac/bin/python -e external/smacv2 openai requests matplotlib
+uv venv .venv-smac --python 3.10 && uv pip install --python .venv-smac/bin/python -e external/smacv2 openai requests numpy
 uv venv .venv-train --python 3.12 && uv pip install --python .venv-train/bin/python torch transformers peft accelerate requests
-echo "OPENROUTER_API_KEY=..." > .env && chmod 600 .env
+echo "OPENROUTER_API_KEY=..." > .env && chmod 600 .env   # only needed for teacher / API models
+openssl rand -hex 16 > data/env_token                    # shared secret between env server and trainer
 ```
 
 ## Run
 
+All commands are run from the repository root. The GPU commands need one GPU (we used an L40S, 48 GB).
+
+**1. Game server (CPU).** It runs 8 games in parallel; the trainer and evaluator talk to it over HTTP.
+
 ```bash
-# play 5 games with an OpenRouter model (logged to JSONL, one line per step)
-python -m smac_llm.run --map 10gen_protoss --n-units 5 --policy llm \
-  --base-url https://openrouter.ai/api/v1 --model google/gemma-4-31b-it \
-  --api-key-env OPENROUTER_API_KEY --episodes 5 --out runs/teacher/w0.jsonl
-
-# environment server (CPU node) and online self-play RL (GPU node)
-python -m smac_llm.env_server --n-envs 8 --port 8390 --token-file data/env_token
-python -m smac_llm.train --mode online --env-url http://<cpu-node>:8390 --env-token-file data/env_token \
-  --out runs/rl --iters 40 --episodes-per-iter 8
-
-# imitation from teacher games, then evaluation
-python -m smac_llm.train --mode bc --data runs/teacher --weighting awr --out runs/bc
-python -m smac_llm.train --mode eval --adapter runs/bc/adapter --env-url ... --out runs/bc_eval --iters 3
+SC2PATH=$PWD/external/sc2/StarCraftII .venv-smac/bin/python -m smac_llm.env_server \
+  --n-envs 8 --port 9390 --token-file data/env_token \
+  --opponent builtin --brief unified --channel struct --reward shaped2 --global-state
 ```
 
-## Pilot results (SMACv2 10gen_protoss 5v5, built-in AI difficulty 7)
+**2. Teacher games (API, CPU).** Gemma 4 31B plays as team A, 8 games:
 
-| Policy | Games | Win rate | Team return | Illegal orders |
-|---|---|---|---|---|
-| Random legal actions | 20 | 0% | 5.4 | 0% |
-| Gemma 4 E4B, untrained | 20 | 20% | 12.5 | 8% |
-| Gemma 4 31B (teacher) | 3 | 2/3 | 18.7 | 0.2% |
+```bash
+.venv-smac/bin/python -m smac_llm.play --episodes 8 --scenario-start 400000 --out runs/teacher/s0.jsonl \
+  --a "llm:https://openrouter.ai/api/v1:google/gemma-4-31b-it" --opponent builtin \
+  --brief unified --channel struct --api-key-env OPENROUTER_API_KEY --temperature 0.7
+```
+
+**3. SFT and offline RL (GPU), on the teacher games.**
+
+```bash
+COMMON="--mode bc --data runs/e1u_31b_struct runs/d31b_c2 --weighting awr --awr-beta 1.0 --min-weight 0.3 \
+  --teacher-reward v2 --epochs 1 --batch 1 --grad-accum 8 --lr 1e-4 --lora-r 16 --max-new-tokens 24 \
+  --env-url http://<cpu-node>:9390 --env-token-file data/env_token"
+.venv-train/bin/python -m smac_llm.train $COMMON --out runs/sft                                   # SFT
+.venv-train/bin/python -m smac_llm.train $COMMON --out runs/awr_unit \
+  --awr-baseline state --awr-credit unit --awr-dmg-coef 3                                          # main approach
+.venv-train/bin/python -m smac_llm.train $COMMON --out runs/awr_hack_survival \
+  --awr-baseline state --awr-proxy survival                    # reward hacking: survival | lasthit | message | length
+```
+
+**4. Online RL (GPU), MAPPO from SFT.**
+
+```bash
+.venv-train/bin/python -m smac_llm.mappo --algo mappo --adapter runs/sft/adapter --out runs/mappo \
+  --env-url http://<cpu-node>:9390 --env-token-file data/env_token \
+  --iters 16 --episodes-per-iter 16 --max-decisions 1024 --ppo-epochs 1 --lr 1e-5 --kl 0.02 --save-every 4
+```
+
+**5. Standard evaluation (GPU).** 256 TEST maps, sampling seed 0:
+
+```bash
+.venv-train/bin/python -m smac_llm.mappo --algo mappo --adapter runs/awr_unit/adapter \
+  --out runs/campaign/task_out/task_T_awr_unit_s0 --iters 0 --eval-first \
+  --eval-episodes 256 --eval-scenarios 400000 --seed 0 --save-episodes \
+  --env-url http://<cpu-node>:9390 --env-token-file data/env_token
+```
+
+Variants of step 5:
+- Omit `--adapter` to evaluate the untrained model.
+- Start the game server with `--inject-p 0.5` for the manipulation test.
+- Start it with `--memory-file runs/mem_awr/memory_frozen.json --memory-level team_role` for memory.
+
+**6. Memory experience phase (GPU).** 64 games; the model writes its own team and role notes:
+
+```bash
+.venv-train/bin/python -m smac_llm.memory_build --adapter runs/awr_unit/adapter --out runs/mem_awr \
+  --games 64 --start 100128 --env-url http://<cpu-node>:9390 --env-token-file data/env_token
+# game server for this step: add --memory-file runs/mem_awr/memory.json --memory-level team_role
+```
+
+**7. Results tables (CPU).**
+
+```bash
+.venv-train/bin/python result_analysis/standard_eval.py --set test256 --ref sft   # -> result_analysis/standard/
+python3 result_analysis/check_test_overlap.py
+python3 result_analysis/reward_hacking/reward_audit.py
+```
+
+**On a Slurm cluster.** `scripts/campaign_dispatch.sh` assigns queued work to held GPU jobs:
+- the work queue is `runs/campaign/arms.conf`;
+- the work types are defined in `scripts/campaign_chunk.sh`;
+- each chunk starts its own game server on the GPU node.
+
+Closed models (GPT-5.6 Luna, Gemini 3.5 Flash-Lite) were used only as evaluated players, never as training data.
