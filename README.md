@@ -18,6 +18,12 @@ CS221 final project (report not included in this repository).
 Progress report (Nov 20): [`progress_report/CS221_Progress_Report.pdf`](https://github.com/para2046/cs221-llm-squads/blob/final-report-selfimprove/progress_report/CS221_Progress_Report.pdf)
 Earlier demo (31B squad, C0 vs C2 communication): https://claude.ai/artifact/KBMsSf2gCHgWGRyRqchZzW
 
+## Setting: two squads, three roles
+
+![Zealot, stalker and colossus: real StarCraft II portraits, ours red and enemy blue, with health, shield, range and speed](docs/roles.png)
+
+Each side gets five units drawn from zealot, stalker and colossus (45 / 45 / 10%), the same types on both sides. Each of our units is controlled by its own Gemma 4 E4B agent; the enemy is the StarCraft II built-in AI (difficulty 7).
+
 ## Demo: one map, four squads
 
 [![Four Gemma 4 E4B squads on the same StarCraft II map](docs/demo_thumb.jpg)](https://claude.ai/artifact/3BDNTPfmy9JwLSasvFFkaB)
