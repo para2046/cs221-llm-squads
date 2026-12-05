@@ -21,7 +21,7 @@ Earlier demo (31B squad, C0 vs C2 communication): https://claude.ai/artifact/KBM
 
 ## Setting: two squads, three roles
 
-![Zealot, stalker and colossus: real StarCraft II portraits, ours red and enemy blue, with health, shield, range and speed](docs/roles.png)
+![Zealot, stalker and colossus (unit art from the report's Figure 2; ours teal, enemy orange), with health, shield, range and speed](docs/roles.png)
 
 Each side gets five units drawn from zealot, stalker and colossus (45 / 45 / 10%), the same types on both sides. Each of our units is controlled by its own Gemma 4 E4B agent; the enemy is the StarCraft II built-in AI (difficulty 7).
 

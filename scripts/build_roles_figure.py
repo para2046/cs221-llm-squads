@@ -1,7 +1,7 @@
 """Forces and roles figure (1920x1080 PNG) for slides, demo page and README.
 
-Portraits are real StarCraft II renders cut from replays (render_replay_sync.py at 2880x2880, fixed camera;
-crops in /scratch/users/para2046/cs221_runs/sprites): ours red, enemy blue, as in the demo video.
+Portraits are cut from the report's Figure 2 (report_final/fig_tactical_roles.jpg), so the slides, demo page and
+report share one illustration style: ours teal/blue, enemy orange, as in Figure 2.
 Stats follow the unit table given to every agent (StarCraft II values, as listed in smac_llm/text_env.py) and the SMACv2 protoss 5v5 config
 (external/smacv2/smacv2/examples/configs/sc2_gen_protoss.yaml).
 usage: python scripts/build_roles_figure.py OUT.png
@@ -10,19 +10,19 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
-SP = "/scratch/users/para2046/cs221_runs/sprites/crop_"
+FIG2 = "report_final/fig_tactical_roles.jpg"
 W, H = 1920, 1080
 GROUND, PANEL, LINE, INK, SOFT, MUTED = (11, 16, 24), (18, 26, 38), (36, 50, 74), (223, 231, 241), (195, 207, 222), (135, 150, 171)
 TEAL, ORANGE, RED, BLUE, SHIELD, HP = (67, 209, 200), (242, 162, 58), (235, 80, 70), (90, 150, 255), (79, 195, 255), (111, 220, 140)
 
 ROLES = [
-    dict(name="Zealot", job="Melee front line", share="45%", ours="zealot_ours_1_4_18", enemy="zealot_enemy_1_29_18", trim=0.42,
+    dict(name="Zealot", job="Melee front line", share="45%", ours=(712, 436, 812, 545), enemy=(1018, 626, 1108, 722), trim=0,
          hp=100, sh=50, rng=0.1, rng_txt="melee", spd=2.25,
          lines=["Must walk up to its target", "before it can hit. Two blades,", "8 damage each per attack."]),
-    dict(name="Stalker", job="Ranged damage", share="45%", ours="stalker_ours_1_5_27", enemy="stalker_enemy_1_27_28", trim=0.12,
+    dict(name="Stalker", job="Ranged damage", share="45%", ours=(440, 318, 570, 445), enemy=(1012, 418, 1117, 565), trim=0,
          hp=80, sh=80, rng=6, rng_txt="6", spd=2.95,
          lines=["Fastest unit; shoots from range 6.", "Outranges zealots, but has less", "health than a zealot."]),
-    dict(name="Colossus", job="Heavy, area damage", share="10%", ours="colossus_ours_41_17_18", enemy="colossus_enemy_41_21_21", trim=0.0,
+    dict(name="Colossus", job="Heavy, area damage", share="10%", ours=(160, 300, 315, 517), enemy=(1155, 328, 1310, 545), trim=0,
          hp=200, sh=150, rng=7, rng_txt="7", spd=2.25,
          lines=["Most health and shield, longest", "range. Its beam also hits every", "enemy along a short line."]),
 ]
@@ -38,13 +38,18 @@ def font(size, bold=False):
     return ImageFont.load_default()
 
 
-def portrait(key, trim, w, h):
-    im = Image.open(SP + key + ".png").convert("RGB")
-    im = im.crop((0, int(im.height * trim), im.width, im.height))          # zealot crops have empty sky on top
-    s = max(w / im.width, h / im.height)
-    im = im.resize((round(im.width * s), round(im.height * s)), Image.LANCZOS)
-    x0, y0 = (im.width - w) // 2, max(0, im.height - h - int(0.02 * im.height))
-    return im.crop((x0, y0, x0 + w, y0 + h))
+def portrait(box, trim, w, h):
+    """Cut one unit from Figure 2: widen the box to the tile's aspect ratio around the unit, then fill the tile."""
+    from PIL import ImageFilter
+    src = Image.open(FIG2).convert("RGB")
+    x0, y0, x1, y1 = box
+    bw, bh = x1 - x0, y1 - y0
+    if bw / bh < w / h:                       # too narrow: widen around the centre
+        nw = bh * w / h; x0 -= (nw - bw) / 2; x1 = x0 + nw
+    else:                                     # too wide: extend downward onto the ground
+        nh = bw * h / w; y1 = y0 + nh
+    im = src.crop(tuple(round(v) for v in (x0, y0, x1, y1))).resize((w, h), Image.LANCZOS)
+    return im.filter(ImageFilter.UnsharpMask(2, 60, 2))
 
 
 def meter(d, x, y, w, label, frac, txt, col):
@@ -61,8 +66,8 @@ def main(out):
     d.text((60, 104), "SMACv2 protoss 5v5 on a 32 × 32 map. Each side gets five units drawn from three types; "
                       "both sides get the same types.", fill=SOFT, font=font(22))
     # sides
-    for x, col, head, sub in [(60, RED, "Our squad", "5 Gemma 4 E4B agents, one per unit · red in StarCraft II"),
-                              (990, BLUE, "Enemy", "StarCraft II built-in AI, difficulty 7 · blue in StarCraft II")]:
+    for x, col, head, sub in [(60, TEAL, "Our squad", "5 Gemma 4 E4B agents, one per unit"),
+                              (990, ORANGE, "Enemy", "StarCraft II built-in AI, difficulty 7")]:
         d.rounded_rectangle((x, 152, x + 870, 214), 10, fill=PANEL, outline=col, width=2)
         d.ellipse((x + 20, 172, x + 42, 194), fill=col)
         d.text((x + 58, 164), head, fill=INK, font=font(26, True))
@@ -74,7 +79,7 @@ def main(out):
         d.text((x + 24, top + 18), r["name"], fill=INK, font=font(36, True))
         d.text((x + 24 + d.textlength(r["name"], font=font(36, True)) + 16, top + 32), r["job"], fill=TEAL, font=font(21, True))
         pw, ph = (cw - 64) // 2, 360
-        for j, (key, col, lab) in enumerate([(r["ours"], RED, "ours"), (r["enemy"], BLUE, "enemy")]):
+        for j, (key, col, lab) in enumerate([(r["ours"], TEAL, "ours"), (r["enemy"], ORANGE, "enemy")]):
             px = x + 24 + j * (pw + 16); py = top + 80
             im.paste(portrait(key, r["trim"], pw, ph), (px, py))
             d.rectangle((px, py, px + pw - 1, py + ph - 1), outline=col, width=3)
@@ -88,7 +93,7 @@ def main(out):
         for j, t in enumerate(r["lines"]):
             d.text((x + 24, y + 156 + j * 30), t, fill=INK, font=font(21))
         d.text((x + 24, y + 156 + 3 * 30 + 6), f"{r['share']} of unit slots on each side", fill=MUTED, font=font(17))
-    d.text((60, 1022), "Portraits: real StarCraft II renders of our replays. Stats: StarCraft II unit values (health / shield, "
+    d.text((60, 1022), "Unit art: the illustration of Figure 2 in the report. Stats: StarCraft II unit values (health / shield, "
                        "attack range, speed in game units). Damage hits shields first; shields regenerate, health does not.",
            fill=MUTED, font=font(17))
     im.save(out)
