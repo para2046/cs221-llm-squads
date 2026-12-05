@@ -7,8 +7,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 M = json.load(open("result_analysis/final_behavior_metrics.json"))["models"]
-POL = [("awr_sf", "Initial AWR", "#2863A6"), ("si_beta05", "Guide-free distilled", "#247D6B"),
-       ("mappo_si", "+ MAPPO", "#C36A23"), ("si_plan2_base", "Planning 4B", "#7154A3")]
+POL = [("awr_sf", "Initial AWR", "#2863A6"), ("si_beta05", "Guide-free E4B", "#247D6B"),
+       ("mappo_si", "+ MAPPO", "#C36A23"), ("si_plan2_base", "Self-planning E4B", "#7154A3")]
 PANELS = [("(a) Individual tactics", [("weakest_in_range", "Weakest target\n(in-range attacks)"),
                                       ("out_of_range_approach", "Approach enemy\n(none in range)")]),
           ("(b) Coordination", [("focus_fire", "Team focus\n(2+ attackers)"),
