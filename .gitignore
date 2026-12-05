@@ -44,3 +44,4 @@ report_final/*.log
 report_final/*.blg
 report_final/*.out
 .nfs*
+report_final/slides/final_presentation.pptx
