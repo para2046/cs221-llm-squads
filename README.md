@@ -15,6 +15,7 @@ We also study:
 - **manipulation** by a compromised teammate.
 
 CS221 final project (report not included in this repository).
+Progress report (Nov 20): [`progress_report/CS221_Progress_Report.pdf`](progress_report/CS221_Progress_Report.pdf)
 Demo (real SC2 game with the units' messages): https://claude.ai/artifact/KBMsSf2gCHgWGRyRqchZzW
 
 ## Main results (TEST-256)

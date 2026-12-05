@@ -7,6 +7,8 @@
 !/tests/
 !/docs/
 !/report/
+# progress report (final version submitted Nov 20), published Dec 4 on user request
+!/progress_report/
 !/paper/
 !/result_analysis/
 result_analysis/**/*.jsonl
