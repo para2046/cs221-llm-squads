@@ -210,6 +210,6 @@ def main():
                 [q["situations"][s][a] for a in CATS])
            for s in SITS)
     OUT.write_text(json.dumps({"source":"TEST-256 gzipped final-study step logs","models":tables,"situation_action_jsd":divergences},indent=2)+"\n")
-    for key in ("out_of_range_approach","target_switch","focus_fire","weakest_in_range","named_target_messages","say_do","finish_calls","regroup_when_spread_gt4","gather_before_contact","invalid_orders"):
+    for key in ("out_of_range_approach","target_switch","focus_fire","weakest_in_range","named_target_messages","say_do","finish_calls","regroup_when_spread_gt4","gather_before_attack_range","invalid_orders"):
         print(key,*(f"{name}:{tables[name][key]:.4f}" if tables[name][key] is not None else name+":N/A" for name in MODELS))
 if __name__=="__main__":main()
