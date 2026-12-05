@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/build-cs221-report.yml'
       - 'report_final/main.tex'
+      - 'report_final/fig_behavior_shift.tex'
       - 'report_final/references.bib'
       - 'result_analysis/final_behavior_comparison.py'
   workflow_dispatch:
@@ -38,6 +39,16 @@ jobs:
               headings=[x for x in targets if x in t]
               if headings: print('PAGE_HEADINGS',pno,headings)
               print('PAGE_CHARS',pno,len(t))
+              outside=[]
+              for b in pg.get_text('dict')['blocks']:
+                  for line in b.get('lines',[]):
+                      for span in line.get('spans',[]):
+                          x0,y0,x1,y1=span['bbox']
+                          if x0 < -2 or x1 > pg.rect.width+2 or y0 < -2 or y1 > pg.rect.height+2:
+                              outside.append((span['text'][:60], tuple(round(v,1) for v in (x0,y0,x1,y1))))
+              if outside:
+                  print('PAGE_TEXT_OUTSIDE_BOUNDS',pno,outside[:20])
+                  raise RuntimeError(f'Page {pno} contains off-page text')
           PY
       - name: Export PDF and page previews for review
         run: |
