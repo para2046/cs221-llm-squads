@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Dec 3 23:20 (user: start from the base 4B, not si_beta05). Fresh LoRA on the API-rewritten plan data
 # (runs/selfimprove_train_plan): guide-conditioned actions + planning examples, AWR beta 0.5, lr 1e-4 (the from-base default). TEST-256 with self-planning.
+# Exact run reported in the paper (si_plan2_base, saved config: adapter null, lr 1e-4, all data):
+#   N=si_plan2_base DATA=runs/selfimprove_train_plan FROM= MT=0 LR=1e-4 scripts/si_plan2_base.sh
 cd ~/cs221/project; KEY=$(cat /home/users/para2046/projects/202610/multiagent/data/llm_api_key); export VLLM_KEY=$KEY
 PY=/home/users/para2046/projects/202610/multiagent/.venv-vllm/bin/python; SCR=/scratch/users/$USER/cs221_runs; G=2042488; H=oat-03
 SF="SMAC_SKILLS=1 SMAC_FORMATION=1"; N=${N:-si_plan_long}; DATA=${DATA:-runs/selfimprove_train}; FROM=${FROM-runs/si_plan/adapter}
