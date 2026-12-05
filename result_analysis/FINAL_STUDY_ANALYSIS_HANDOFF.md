@@ -14,6 +14,22 @@ This continues the progress-report behavior analysis: action-by-situation, messa
 4. `si_plan2_base`: from the base 4B; writes its own plan at step 0 (`plan_guide` in the summary) and plays with it (69.1%).
 5. Teacher reference: `teacher31b/curve31_raw` etc. These use different maps, so they are not paired.
 
+## Metrics from the progress report (Table "attribution"), to recompute on the new logs
+**Individual action**
+- Out of range: approach % and invalid %.
+- Target switch as % of attacks.
+- Low HP: attack weakest %.
+- Situation-conditioned action JSD (bits) between models.
+
+**Coordination-related**
+- Focus: all attackers on the same target %.
+- Messages naming a target as % of decisions.
+- Finish-off calls %.
+- Say–do as % of named-target messages.
+- Message JSD.
+
+The progress report found that SFT changed individual actions a lot, while MAPPO mainly changed messaging (action JSD 0.002). Check whether the same holds for the comparisons `awr_sf` → `si_beta05` and `si_beta05` → `mappo_si`.
+
 ## Suggested questions
 1. **Action-by-situation per model, as before, plus the tool actions.**
    - Where `regroup` and `retreat` are used: by spread (the formation line gives `spread X`), by distance to the centre, by unit type, before and after first contact.
