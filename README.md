@@ -57,6 +57,23 @@ Table produced by `result_analysis/standard_eval.py`.
 - The progress-report gain of MAPPO over SFT (60.9% vs 53.1% on 64 maps) did not hold on TEST-256.
   The same checkpoint scored 57.8% and 43.8% on the same 64 maps with two sampling seeds.
 
+## Scripts behind the final report
+
+`scripts/` keeps only the scripts that produced the final results (Slurm cluster, one GPU per job):
+
+| Step | Script |
+|---|---|
+| 31B teacher self-improvement series (writes and revises its own guide after every game) | `evolve31_long_games.sh`, `curve75.sh`, `series31_more.sh` |
+| Select teacher games and build the distillation data | `selfimprove_build.py` |
+| Initial AWR (4B) and its TEST-256 evaluation | `campaign_dispatch.sh`, `campaign_chunk.sh`, `awr_sf_test.sh`, `awr_last5.sh`, `awr_last5_s1.sh` |
+| Guide-free E4B (action imitation) and MAPPO refinement, TEST-256 | `selfimprove_pipeline.sh`, `final_round.sh`, `complement_tests.sh` |
+| Self-planning E4B: teacher guides rewritten as per-game plans, training, TEST-256 | `rewrite_plans.py`, `si_plan2_base.sh` |
+| Demo video (four squads, same map) and roles figure | `demo4_play.sh`, `render_demo4.sh`, `compose_demo4_yt.py`, `build_roles_figure.py`, `render_replay*.py`, `dump_replay_units.py` |
+| Cluster helpers (game server, training, MAPPO jobs, storage) | `cluster_*.sh`, `to_scratch.sh`, `episodes_to_play.py`, `campaign_final.sh` |
+
+All TEST-256 runs use maps 400000-400255, which never appear in training data (`result_analysis/check_test_overlap.py`).
+Report statistics: `result_analysis/selfimprove_stats.py`, `result_analysis/standard_eval.py`.
+
 ## Layout
 
 ```
