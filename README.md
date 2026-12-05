@@ -30,8 +30,8 @@ Each side gets five units drawn from zealot, stalker and colossus (45 / 45 / 10%
 [![Four Gemma 4 E4B squads on the same StarCraft II map](docs/demo_thumb.jpg)](https://youtu.be/0CRpOWosIw4)
 
 Four versions of the same 4B model play map 900001 from identical spawns (real StarCraft II rendering of each replay):
-base 4B (loss), distilled from the 31B teacher (win), distilled + MAPPO (win), Planning 4B (win).
-Under each game: every unit's order and team message; at the bottom: the plan the Planning 4B wrote at step 0.
+Base E4B (loss), Guide-free E4B (win), Guide-free E4B + MAPPO (win), Self-planning E4B (win).
+Under each game: every unit's order and team message; at the bottom: the plan the Self-planning E4B wrote at step 0.
 
 - **Watch on YouTube:** https://youtu.be/0CRpOWosIw4 (click the thumbnail above)
 - **Video file** (1920×1080, 72 s): [`docs/demo_four_squads.mp4`](docs/demo_four_squads.mp4)
