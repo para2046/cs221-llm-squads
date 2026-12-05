@@ -1,0 +1,33 @@
+name: Build CS221 final-report PDF
+on:
+  push:
+    branches: [final-report-selfimprove]
+    paths:
+      - '.github/workflows/build-cs221-report.yml'
+      - 'report_final/main.tex'
+      - 'report_final/references.bib'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build-report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Compile ICLR paper
+        uses: xu-cheng/latex-action@v3
+        with:
+          root_file: main.tex
+          working_directory: report_final
+          args: -pdf -interaction=nonstopmode -file-line-error
+      - name: Save compiled paper on this branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add report_final/main.pdf
+          if ! git diff --cached --quiet; then
+            git commit -m "Rebuild final report PDF from reviewed LaTeX"
+            git push
+          fi
