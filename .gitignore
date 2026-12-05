@@ -25,3 +25,12 @@ report/*backup*
 
 # progress report kept local only (2026-11-20)
 /report/
+
+# final report (published Dec 4 at the user's request): source only, no build output, backups or notes
+!/report_final/
+report_final/*
+!report_final/main.tex
+!report_final/references.bib
+!report_final/math_commands.tex
+!report_final/*.sty
+!report_final/*.bst
