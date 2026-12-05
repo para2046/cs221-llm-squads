@@ -2,7 +2,7 @@
 
 Each game: a camera that follows the fight (crop of the 1080x1080 fixed-camera render around all living units),
 shield/hp bars and a0..a4 / e0..e4 tags drawn from the replay unit dump, and a live feed under it with every unit's
-order and team message at the current step. The Planning 4B's step-0 plan runs in a compact strip along the bottom.
+order and team message at the current step. The Self-planning E4B's step-0 plan runs in a compact strip along the bottom.
 
 Frames are one game loop each (render_replay_sync.py --step-mul 1); one SMAC step = 8 game loops.
 usage: python scripts/compose_demo4_yt.py SCENARIO [OUT.mp4]
@@ -17,8 +17,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 D = "artifacts/final_demo/sc2"
-TILES = [("a", "gemma4b", "Base 4B (untrained)"), ("b", "si_beta05", "Distilled from 31B teacher"),
-         ("c", "mappo_si", "Distilled + MAPPO"), ("d", "si_plan2", "Planning 4B")]
+TILES = [("a", "gemma4b", "Base E4B (untrained)"), ("b", "si_beta05", "Guide-free E4B"),
+         ("c", "mappo_si", "Guide-free E4B + MAPPO"), ("d", "si_plan2", "Self-planning E4B")]
 CAM = [1367.7596054980163, 31.65560701823288, 1.1954687408925466, 538.7697930882259, 1153.2569541875919, -2.907612198239324]
 HEIGHT = {"zealot": 1.0, "stalker": 1.3, "colossus": 3.6}
 W, H, FPS, LPS = 1920, 1080, 16, 8
@@ -185,7 +185,7 @@ def chrome(scen, plan):
                     "vs the built-in AI (difficulty 7) · tags: a = ours, e = enemy; bars: shield / health", fill=SOFT, font=FP)
     y0 = HEAD + BAR + TH + FEED + 2 * G
     d.rounded_rectangle((G, y0, W - G, H - G), 10, outline=PLAN, width=2, fill=(10, 15, 23))
-    d.text((G + 16, y0 + 8), "Planning 4B · plan written at step 0, shared by all five units:", fill=PLAN, font=FPB)
+    d.text((G + 16, y0 + 8), "Self-planning E4B · plan written at step 0, shared by all five units:", fill=PLAN, font=FPB)
     items = [s.strip() for s in re.split(r"(?:^|\s)\d\.\s+", plan) if s.strip()]
     colw = (W - 2 * G - 48) // 2
     for k, s in enumerate(items):

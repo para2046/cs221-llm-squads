@@ -21,8 +21,8 @@ from build_demo3 import build_from_replay, caption  # noqa: E402
 from build_demo3_video import CAM, FPS, MAP, play_log_as_episode, track  # noqa: E402
 
 OUT = Path("artifacts/final_demo/sc2")
-MODELS = [("a", "gemma4b", "Base 4B (untrained)"), ("b", "si_beta05", "Distilled from self-improving 31B"),
-          ("c", "mappo_si", "Distilled + MAPPO"), ("d", "si_plan2", "Planning 4B")]
+MODELS = [("a", "gemma4b", "Base E4B (untrained)"), ("b", "si_beta05", "Guide-free E4B"),
+          ("c", "mappo_si", "Guide-free E4B + MAPPO"), ("d", "si_plan2", "Self-planning E4B")]
 
 
 def game_files(model, scen):
@@ -63,7 +63,7 @@ def main():
             note = (f"Scenario {scen}: identical units and start positions in all four tabs; tools protocol "
                     "(formation line + regroup/retreat). ")
             if plan:
-                note += f"Plan this 4B wrote for itself at step 0, shared by all five units: “{plan}” "
+                note += f"Plan this Self-planning E4B wrote for itself at step 0, shared by all five units: “{plan}” "
             games.append({"label": f"{name} · {res}", "a": f"Gemma 4 E4B · {model}", "b": "Built-in AI (enemy)",
                           "chat": True, "summary": summ, "frames": frames, "final": True, "video": f"{k}.mp4",
                           "fps": FPS, "offset": maps["offset"], "cam": CAM, "track": track(dump, maps),
