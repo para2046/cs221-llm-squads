@@ -28,3 +28,7 @@ report/*backup*
 
 # final report: whole folder published (Dec 4, user request)
 !/report_final/
+# final-presentation demo video (Dec 4)
+!/artifacts/
+artifacts/*
+!artifacts/final_demo/
