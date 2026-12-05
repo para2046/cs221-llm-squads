@@ -16,13 +16,13 @@ GROUND, PANEL, LINE, INK, SOFT, MUTED = (11, 16, 24), (18, 26, 38), (36, 50, 74)
 TEAL, ORANGE, RED, BLUE, SHIELD, HP = (67, 209, 200), (242, 162, 58), (235, 80, 70), (90, 150, 255), (79, 195, 255), (111, 220, 140)
 
 ROLES = [
-    dict(name="Zealot", job="Melee front line", share="45%", ours=(712, 436, 812, 545), enemy=(1018, 626, 1108, 722), trim=0,
+    dict(name="Zealot", job="Melee front line", share="45%", ours=(712, 440, 812, 540), enemy=(1022, 630, 1105, 720), trim=0.50,
          hp=100, sh=50, rng=0.1, rng_txt="melee", spd=2.25,
          lines=["Must walk up to its target", "before it can hit. Two blades,", "8 damage each per attack."]),
-    dict(name="Stalker", job="Ranged damage", share="45%", ours=(440, 318, 570, 445), enemy=(1012, 418, 1117, 565), trim=0,
+    dict(name="Stalker", job="Ranged damage", share="45%", ours=(445, 322, 565, 440), enemy=(1012, 425, 1112, 520), trim=0.64,
          hp=80, sh=80, rng=6, rng_txt="6", spd=2.95,
          lines=["Fastest unit; shoots from range 6.", "Outranges zealots, but has less", "health than a zealot."]),
-    dict(name="Colossus", job="Heavy, area damage", share="10%", ours=(160, 300, 315, 517), enemy=(1155, 328, 1310, 545), trim=0,
+    dict(name="Colossus", job="Heavy, area damage", share="10%", ours=(160, 302, 325, 520), enemy=(1150, 330, 1315, 548), trim=0.90,
          hp=200, sh=150, rng=7, rng_txt="7", spd=2.25,
          lines=["Most health and shield, longest", "range. Its beam also hits every", "enemy along a short line."]),
 ]
@@ -38,18 +38,42 @@ def font(size, bold=False):
     return ImageFont.load_default()
 
 
-def portrait(box, trim, w, h):
-    """Cut one unit from Figure 2: widen the box to the tile's aspect ratio around the unit, then fill the tile."""
+def portrait(box, size, w, h):
+    """Cut one unit from Figure 2 at a common on-screen size per unit type.
+
+    box is the unit's tight bounding box (with its ground ring) in Figure 2; size is the unit's height as a fraction
+    of the tile, the same for ours and the enemy, so colossus > stalker > zealot and both teams match. The source
+    window around the unit is scaled with it, so the tile keeps Figure 2's own ground as background."""
     from PIL import ImageFilter
     src = Image.open(FIG2).convert("RGB")
     x0, y0, x1, y1 = box
-    bw, bh = x1 - x0, y1 - y0
-    if bw / bh < w / h:                       # too narrow: widen around the centre
-        nw = bh * w / h; x0 -= (nw - bw) / 2; x1 = x0 + nw
-    else:                                     # too wide: extend downward onto the ground
-        nh = bw * h / w; y1 = y0 + nh
-    im = src.crop(tuple(round(v) for v in (x0, y0, x1, y1))).resize((w, h), Image.LANCZOS)
+    sc = size * h / (y1 - y0)                       # tile pixels per source pixel
+    ww, wh = w / sc, h / sc                         # source window
+    cx, bottom = (x0 + x1) / 2, y1 + 0.05 * wh      # unit centred, standing near the bottom
+    win = (cx - ww / 2, bottom - wh, cx + ww / 2, bottom)
+    win = tuple(round(v) for v in win)
+    im = clean(src.crop(win), (x0 - win[0], y0 - win[1], x1 - win[0], y1 - win[1])).resize((w, h), Image.LANCZOS)
     return im.filter(ImageFilter.UnsharpMask(2, 60, 2))
+
+
+def clean(im, keep):
+    """Paint out Figure 2's labels, health bars, arrows and neighbouring units outside the unit's own box:
+    bright pixels there are masked and filled by diffusion from the dark ground around them."""
+    import numpy as np
+    from PIL import ImageFilter
+    a = np.asarray(im, dtype=np.float32)
+    bright = a.max(axis=2) > 85
+    k = np.zeros(bright.shape, bool)
+    k[max(0, keep[1] - 2):keep[3] + 3, max(0, keep[0] - 2):keep[2] + 3] = True
+    m = Image.fromarray(((bright & ~k) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(7))
+    m = np.asarray(m) > 0
+    m &= ~k
+    out = a.copy()
+    out[m] = a[~m].mean(axis=0)
+    for _ in range(400):                                  # diffuse: masked pixels take their neighbours' mean
+        b = (np.roll(out, 1, 0) + np.roll(out, -1, 0) + np.roll(out, 1, 1) + np.roll(out, -1, 1)) / 4
+        out[m] = b[m]
+    return Image.fromarray(out.clip(0, 255).astype(np.uint8))
 
 
 def meter(d, x, y, w, label, frac, txt, col):
