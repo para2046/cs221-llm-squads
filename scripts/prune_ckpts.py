@@ -41,9 +41,9 @@ for root, dirs, files in os.walk(R):
     for c in cks:
         n = it(c)
         if exp == "awr_c2" or exp.startswith("awr_"): k = True   # offline-RL models: one adapter each, always kept
-        elif exp.startswith("mappo_hack"): k = True   # E5c/E5d: every saved round is a point on the Goodhart curve
+        elif exp.startswith("mappo_hack"): k = True   # incl. E5d safeguards   # E5c/E5d: every saved round is a point on the Goodhart curve
         elif exp == "mappo_full" and root == R / exp: k = n is None or n % EVERY == 0 or n == 23
-        elif exp in ("mappo_v4", "mappo_aw", "mappo_b32", "mappo_g64", "ei_v1"): k = (n is not None and n == last) or c.resolve() in dev or (c.name == "adapter" and c.parent.name == f"round{last_round(root)}")   # latest + best-scored
+        elif exp in ("mappo_v4", "mappo_aw", "mappo_b32", "mappo_g64", "mappo_mem", "mappo_nomem", "ei_v1"): k = (n is not None and n == last) or c.resolve() in dev or (c.name == "adapter" and c.parent.name == f"round{last_round(root)}")   # latest + best-scored
         # (retired Nov 21: mappo_v2, grpo_v2, mappo_v3, grpo_v3 -> their checkpoints are deleted)
         elif exp == "grpo_ai_full" and root == R / exp: k = n == 23
         else: k = False

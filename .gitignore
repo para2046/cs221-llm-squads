@@ -34,3 +34,13 @@ report/*backup*
 !/artifacts/
 artifacts/*
 !artifacts/final_demo/
+
+# Dec 5 cleanup: report backups, working notes and LaTeX build outputs stay local
+report_final/main_before_*.tex
+report_final/recommendations.tex
+report_final/inputs/
+report_final/*.aux
+report_final/*.log
+report_final/*.blg
+report_final/*.out
+.nfs*

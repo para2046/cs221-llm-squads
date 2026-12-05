@@ -214,3 +214,35 @@ def mappo(args: str, name: str, server_args: str, n_envs: int = 8, gen_bs: int =
 @app.local_entrypoint()
 def mappo_main(args: str, name: str, server_args: str, gen_bs: int = 32):
     print("exit code", mappo.remote(args, name, server_args, gen_bs=gen_bs))
+
+
+@app.function(gpu="L40S", cpu=16, memory=65536, timeout=24 * 3600, volumes=VOLS, secrets=SECRETS)
+def steps(steps: str, name: str, server_args: str = "", n_envs: int = 8, gen_bs: int = 32):
+    """Dec 2 (user: after the cluster GPUs end, use Modal, the SAME GPU (L40S), only ONE). Runs `python -m <step>` for each
+    ';;'-separated step in order, on one L40S, with a local env server (cluster campaign args) for the eval steps.
+    A step whose module is smac_llm.mappo gets --env-url / --env-token-file appended."""
+    _setup_workdir()
+    server = _start_env_server(n_envs, server_args)
+    stop = threading.Event()
+    threading.Thread(target=_commit_loop, args=(stop,), daemon=True).start()
+    env = dict(os.environ, HF_HUB_OFFLINE="1", GEN_BS=str(gen_bs), PYTORCH_CUDA_ALLOC_CONF="expandable_segments:True")
+    rc = 0
+    for st in [s.strip() for s in steps.split(";;") if s.strip()]:
+        cmd = [sys.executable, "-m", *shlex.split(st)]
+        if cmd[2] in ("smac_llm.mappo", "smac_llm.train"):
+            cmd += ["--env-url", "http://127.0.0.1:8390", "--env-token-file", "data/env_token"]
+        print(time.strftime("%H:%M"), "running:", " ".join(cmd), flush=True)
+        with open(f"logs/{name}.log", "a") as log:
+            p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, text=True)
+            rc = p.wait()
+        runs_vol.commit()
+        print(time.strftime("%H:%M"), "exit code", rc, flush=True)
+        if rc:
+            break
+    server.terminate(); stop.set(); runs_vol.commit()
+    return rc
+
+
+@app.local_entrypoint()
+def steps_main(steps_: str, name: str, server_args: str = "", gen_bs: int = 32):
+    print("exit code", steps.remote(steps_, name, server_args, gen_bs=gen_bs))

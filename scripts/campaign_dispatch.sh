@@ -9,8 +9,8 @@
 # are dispatched, until END.
 cd ~/cs221/project
 C=runs/campaign; mkdir -p $C/claims $C/snap
-CUTOFF=$(date -d "2026-11-28 18:00" +%s)
-END=$(date -d "2026-11-30 12:00" +%s)
+CUTOFF=$(date -d "2026-12-03 12:00" +%s)   # Nov 29 (user): experiment until the deadline
+END=$(date -d "2026-12-04 06:00" +%s)
 log() { echo "$(date '+%m-%d %H:%M') [dispatch] $*" | tee -a $C/campaign.log; }
 used() { awk -v a=$1 '$1==a{s+=$2} END{print s+0}' $C/usage.txt 2>/dev/null; }
 secs() { awk -F'[-:]' '{n=NF; s=$n; if(n>=2) s+=60*$(n-1); if(n>=3) s+=3600*$(n-2); if(n==4) s+=86400*$1; print s}'; }
@@ -24,16 +24,16 @@ while [ $(date +%s) -lt $END ]; do
     [ "${left:-0}" -lt 7800 ] && continue   # < 2h10m left: nothing fits
     pick=$(grep -v '^#' $C/arms.conf | while read a w; do
       [ -z "$a" ] && continue
-      case $a in awr_*) need=30600;; task_*) need=14400;; mappo_hack*) need=13500;; mappo_g64) need=16500;; *) need=7800;; esac   # AWR ~8.5 h, 256-game eval ~4 h, online-hack chunk >= 1 round + dev probe, RL chunk
+      case $a in task_F_*) need=9000;; awr_kto) need=14400;; awr_kite*) need=72000;; awr_iter) need=48000;; awr_reason*) need=9000;; awr_*) need=30600;; task_*) need=14400;; mappo_hack*) need=13500;; mappo_g64) need=16500;; *) need=7800;; esac   # AWR ~8.5 h, 256-game eval ~4 h, online-hack chunk >= 1 round + dev probe, RL chunk
       [ ! -d runs/$a/adapter ] || [ "${a#awr_}" = "$a" ] || need=9000   # AWR already trained: eval only
       [ "${left:-0}" -lt $need ] && continue
       [ $final = 1 ] && [ "${a#task_}" = "$a" ] && continue
       [ -e $C/done_$a ] && continue
       grep -qx $a $C/claims/* 2>/dev/null && continue
-      echo "$a $(awk -v u=$(used $a) -v w=$w 'BEGIN{print (w >= 100 ? -1 : u/w)}')"   # weight >= 100 = priority arm
+      echo "$a $(awk -v u=$(used $a) -v w=$w 'BEGIN{print (w >= 100 ? -w : u/w)}')"   # weight >= 100 = priority arm
     done | sort -s -k2,2g | head -1 | awk '{print $1}')
     [ -z "$pick" ] && continue   # nothing fits this job; other jobs may still fit
-    echo $pick > $C/claims/$j
+    ( set -C; echo $pick > $C/claims/$j ) 2>/dev/null || continue   # atomic: never overwrite another dispatcher's claim
     snap=$C/snap/chunk_$(date +%m%d_%H%M%S)_$pick.sh; cp scripts/campaign_chunk.sh $snap
     log "job $j -> $pick ($(used $pick)s used)"
     nohup bash $snap $pick $j >> logs/campaign_${pick}.out 2>&1 &

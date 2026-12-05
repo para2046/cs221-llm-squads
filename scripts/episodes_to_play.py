@@ -33,11 +33,16 @@ def main():
                 by_t[int(d["t"])].append({"agent": d.get("agent"), "prompt": d["prompt"],
                                           "reply": d.get("reply") or "", "valid": d.get("valid", True)})
             rew = e.get("rewards") or []
-            for t in sorted(by_t):
-                f.write(json.dumps({"episode": k, "step": t, "reward": rew[t] if t < len(rew) else 0.0,
-                                    "team_a": by_t[t]}) + "\n")
+            units = e.get("units") or []   # per-step unit states (logged since Nov 23): needed by reward v2 / credit
+            for t in (range(len(units)) if units else sorted(by_t)):
+                row = {"episode": k, "step": t, "reward": rew[t] if t < len(rew) else 0.0, "team_a": by_t.get(t, [])}
+                if units:
+                    row["units"] = units[t]
+                f.write(json.dumps(row) + "\n")
+            inf = e["info"]
             f.write(json.dumps({"episode": k, "summary": True, "scenario": e.get("scenario"),
-                                "return": float(sum(rew)), "won": won}) + "\n")
+                                "return": float(sum(rew)), "won": won, "winner": inf.get("winner"),
+                                "dead_allies": inf.get("dead_allies"), "dead_enemies": inf.get("dead_enemies")}) + "\n")
             n_dec += nd
             n_games += 1
     print(f"{src}: wrote {n_games} games, {n_dec} decisions -> {dst}")

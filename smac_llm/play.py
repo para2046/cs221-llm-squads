@@ -78,6 +78,26 @@ def main():
     g = Game(env_args, a.seed, opponent=a.opponent, channel=a.channel, brief=a.brief, opponent_key_env=a.api_key_env,
              opponent_kwargs={"temperature": a.temperature, "max_tokens": a.max_tokens,
                                      "reasoning_effort": a.reasoning_effort})
+    if os.environ.get("SMAC_SPAWN_SEED") is not None:
+        # Dec 4 (demo): Game._seed_scenario reseeds only the top-level SMACv2 distributions, so the nested start-position
+        # generators stay random. Reseed them too (as scripts/play_scenario.py does) so a scenario gives identical spawns.
+        from numpy.random import default_rng
+        _spawn, _orig_seed = int(os.environ["SMAC_SPAWN_SEED"]), g._seed_scenario
+
+        def _seed_all(sc):
+            _orig_seed(sc)
+            for k, d in enumerate(getattr(g.runner, "env_key_to_distribution_map", {}).values()):
+                for j, attr in enumerate(("surrounded_distribution", "reflect_distribution")):
+                    sub = getattr(d, attr, None)
+                    if sub is None:
+                        continue
+                    if hasattr(sub, "rng"):
+                        sub.rng = default_rng([_spawn, int(sc), 100 + 10 * k + j])
+                    for gname in ("pos_generator", "enemy_pos_generator"):
+                        gen = getattr(sub, gname, None)
+                        if gen is not None and hasattr(gen, "rng"):
+                            gen.rng = default_rng([_spawn, int(sc), 500 + 10 * k + j])
+        g._seed_scenario = _seed_all
     THINK = ("\n\nREPLY FORMAT FOR THIS GAME: before the JSON object, write ONE line that starts with \"Analysis:\" "
              "and briefly analyses your situation in at most 3 short sentences (no curly braces in it). "
              "Then write the JSON object on the next line.")
