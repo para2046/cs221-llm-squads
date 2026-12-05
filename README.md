@@ -1,21 +1,41 @@
-# Small language models as a StarCraft II squad
+# Learning Cooperative Tactics from a Self-Improving Language-Model Teacher
 
-Each of the 5 units in a SMACv2 squad is controlled by its own call to a small language model (Gemma 4 E4B + LoRA).
-At every step a unit reads a text observation and replies `{"action": <legal action>, "msg": <=8 words}`.
-The squad plays the StarCraft II built-in AI (difficulty 7) on `10gen_protoss` 5v5.
+CS221 final project (Stanford, Autumn 2026). This repository holds the code; the report and presentation are not included.
 
-We post-train the E4B in two ways:
-- imitation of an open-weight teacher (Gemma 4 31B);
-- reinforcement learning.
+Can small language models learn to coordinate as a team? In SMACv2 (`10gen_protoss` 5v5), each of our five units is
+controlled by its own call to the same small model, Gemma 4 E4B + LoRA. At every step a unit reads a text observation
+and teammate messages, and replies `{"action": <legal action>, "msg": <=8 words}`. The opponent is the StarCraft II
+built-in AI at difficulty 7.
 
-We also study:
-- **early (per-unit) rewards**;
-- **reward hacking** with deliberately misspecified rewards;
-- **model-written memory** of past games;
-- **manipulation** by a compromised teammate.
+**Self-improving teacher.** A 31B teacher (Gemma 4 31B) plays a series of games, reflects on each outcome and revises
+its own tactical guide, without updating its weights. It learns, for example, to regroup earlier (spread threshold
+4.0 -> 1.5). Improvement is not monotonic, so we select successful stretches of its history instead of using the final guide.
 
-CS221 final project. This repository holds the code; the report and presentation are not included.
-Earlier demo (31B squad, C0 vs C2 communication): https://claude.ai/artifact/KBMsSf2gCHgWGRyRqchZzW
+**Two students (4B).**
+- **Guide-free E4B (action imitation):** trained from the initial AWR model on the teacher's actions from 203 selected
+  games (47,188 unit decisions), without seeing the guide; then refined with multi-agent PPO (MAPPO).
+- **Self-planning E4B:** trained from the base 4B to write its own plan at step 0 and execute it, using the teacher's
+  guides rewritten as per-game plans.
+
+## Main results (TEST-256)
+
+256 held-out scenarios (maps 400000-400255), disjoint from all training data (`result_analysis/check_test_overlap.py`);
+every model plays the same maps with the same sampling seeds. b/c = maps only this model won / only initial AWR won,
+exact McNemar test.
+
+| Model | Trained from | Win % | b/c vs initial AWR | p |
+|---|---|---|---|---|
+| Base E4B (untrained)* | - | 23.4 | | |
+| SFT* | base, 208 teacher games | 48.6 | | |
+| Gemma 4 31B teacher, no guide* | prompted | 56.2 | | |
+| Initial AWR (reference) | base, 208 teacher games | 54.7 | | |
+| **Guide-free E4B** | initial AWR, 203 selected games | **68.4** | 73/38 | 0.001 |
+| **Guide-free E4B + MAPPO** | Guide-free E4B | **71.1** | 80/38 | <0.001 |
+| **Self-planning E4B** | base, rewritten plans | **69.1** | 73/36 | 0.001 |
+
+\* original interface (no regroup/formation tools). The MAPPO gain over the Guide-free E4B is not statistically significant.
+Published MARL methods report 53-79% in comparable SMACv2 settings after 10M environment steps; the settings are not
+directly comparable.
 
 ## Setting: two squads, three roles
 
@@ -34,28 +54,6 @@ Under each game: every unit's order and team message; at the bottom: the plan th
 - **Watch on YouTube:** https://youtu.be/0CRpOWosIw4 (click the thumbnail above)
 - **Demo page** (video, team messages, the plan): https://claude.ai/artifact/3BDNTPfmy9JwLSasvFFkaB
 - **Per-unit replay viewer** (each unit's observation, order and messages, step by step, over the SC2 video; replays downloadable): https://claude.ai/artifact/Qc71rwCyvtzE62EqV5KR3x
-
-## Main results (TEST-256)
-
-TEST-256 is 256 fresh maps, seeds 400000–400255, checked to be disjoint from all training data
-(`result_analysis/check_test_overlap.py`). Every model plays the same maps with the same sampling seeds.
-"vs SFT" counts the maps that only this model won / only SFT won, with an exact McNemar test.
-Table produced by `result_analysis/standard_eval.py`.
-
-| Model | Games | Win [95% CI] | vs SFT |
-|---|---|---|---|
-| Rule bot "kite" (hand-written) | 256 | 60.2% [53.9, 66.0] | 67/37, p = 0.004 |
-| **Offline RL (AWR) with per-unit damage credit** | 512 | **56.2%** [52.0, 60.4] | 122/83, **p = 0.008** |
-| Gemma 4 31B teacher | 256 | 56.2% [50.0, 62.1] | 74/54, p = 0.09 |
-| Online RL: MAPPO | 512 | 50.8% [46.3, 55.5] | 111/100, p = 0.49 |
-| SFT on teacher games (reference) | 512 | 48.6% [44.1, 53.3] | — |
-| Untrained E4B / without history | 512 | 23.4% / 13.3% | |
-| Always-stop, random | 256 | 0% | |
-
-- Offline AWR with a *last-hit* credit reached 61.7% in its first training run, but only 52.0% in a replicate with a new training seed.
-- Training-seed variance is large, so single-run gains should not be trusted.
-- The progress-report gain of MAPPO over SFT (60.9% vs 53.1% on 64 maps) did not hold on TEST-256.
-  The same checkpoint scored 57.8% and 43.8% on the same 64 maps with two sampling seeds.
 
 ## Scripts behind the final report
 
