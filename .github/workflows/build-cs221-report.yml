@@ -22,6 +22,32 @@ jobs:
           root_file: main.tex
           working_directory: report_final
           args: -pdf -interaction=nonstopmode -file-line-error
+      - name: Inspect page allocation and text layout
+        run: |
+          python -m pip install --quiet pymupdf
+          python - <<'PY'
+          import fitz
+          doc = fitz.open('report_final/main.pdf')
+          print('PDF_PAGE_COUNT', len(doc))
+          targets=['References','Prompts','Teacher Self-Improvement Series','Published Results on SMACv2']
+          for pno, pg in enumerate(doc,1):
+              t=pg.get_text()
+              headings=[x for x in targets if x in t]
+              if headings: print('PAGE_HEADINGS',pno,headings)
+              print('PAGE_CHARS',pno,len(t))
+          PY
+      - name: Export PDF and page previews for review
+        run: |
+          mkdir -p review_pdf
+          cp report_final/main.pdf review_pdf/
+          if command -v pdftoppm >/dev/null; then
+            pdftoppm -f 1 -l 12 -scale-to 850 -png report_final/main.pdf review_pdf/page >/dev/null 2>&1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cs221-final-report-reviewed
+          path: review_pdf/
+          retention-days: 7
       - name: Save compiled paper on this branch
         run: |
           git config user.name "github-actions[bot]"
