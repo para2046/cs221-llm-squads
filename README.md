@@ -14,9 +14,7 @@ We also study:
 - **model-written memory** of past games;
 - **manipulation** by a compromised teammate.
 
-CS221 final project (report not included in this repository).
-Progress report (Nov 20): [`progress_report/CS221_Progress_Report.pdf`](progress_report/CS221_Progress_Report.pdf)
-Final presentation (Dec 5): narrated video [`final_presentation_narrated.mp4`](report_final/slides/final_presentation_narrated.mp4) · online slides: https://claude.ai/artifact/UTLCCTERPNNJZwm3qiKJaN · slide sources and per-slide narration in [`report_final/slides/`](report_final/slides/)
+CS221 final project. This repository holds the code; the report and presentation are not included.
 Earlier demo (31B squad, C0 vs C2 communication): https://claude.ai/artifact/KBMsSf2gCHgWGRyRqchZzW
 
 ## Setting: two squads, three roles
@@ -34,7 +32,6 @@ Base E4B (loss), Guide-free E4B (win), Guide-free E4B + MAPPO (win), Self-planni
 Under each game: every unit's order and team message; at the bottom: the plan the Self-planning E4B wrote at step 0.
 
 - **Watch on YouTube:** https://youtu.be/0CRpOWosIw4 (click the thumbnail above)
-- **Video file** (1920×1080, 72 s): [`docs/demo_four_squads.mp4`](docs/demo_four_squads.mp4)
 - **Demo page** (video, team messages, the plan): https://claude.ai/artifact/3BDNTPfmy9JwLSasvFFkaB
 - **Per-unit replay viewer** (each unit's observation, order and messages, step by step, over the SC2 video; replays downloadable): https://claude.ai/artifact/Qc71rwCyvtzE62EqV5KR3x
 

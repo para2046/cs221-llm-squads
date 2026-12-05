@@ -8,7 +8,6 @@
 !/docs/
 !/report/
 # progress report (final version submitted Nov 20), published Dec 4 on user request
-!/progress_report/
 !/paper/
 !/result_analysis/
 result_analysis/**/*.jsonl
@@ -29,9 +28,7 @@ report/*backup*
 /report/
 
 # final report: whole folder published (Dec 4, user request)
-!/report_final/
 # final-presentation demo video (Dec 4)
-!/artifacts/
 artifacts/*
 !artifacts/final_demo/
 
@@ -45,3 +42,11 @@ report_final/*.blg
 report_final/*.out
 .nfs*
 report_final/slides/final_presentation.pptx
+
+# Dec 5: report and presentation files kept local only (code-only public repo)
+/report_final/
+/progress_report/
+/artifacts/
+/submission/
+docs/demo_four_squads.mp4
+docs/demo_youtube_description.txt
