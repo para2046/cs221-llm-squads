@@ -16,7 +16,7 @@ We also study:
 
 CS221 final project (report not included in this repository).
 Progress report (Nov 20): [`progress_report/CS221_Progress_Report.pdf`](progress_report/CS221_Progress_Report.pdf)
-Final presentation (Dec 4, 10 slides with the demo video): [`final_presentation.pptx`](report_final/slides/final_presentation.pptx)
+Final presentation (Dec 4, 10 slides with the demo video): [`final_presentation.pptx`](report_final/slides/final_presentation.pptx) · online version: https://claude.ai/artifact/UTLCCTERPNNJZwm3qiKJaN
 Earlier demo (31B squad, C0 vs C2 communication): https://claude.ai/artifact/KBMsSf2gCHgWGRyRqchZzW
 
 ## Setting: two squads, three roles
