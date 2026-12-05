@@ -101,13 +101,15 @@ def main():
     p.add_argument("--incentive-b", default=None, help="extra system-prompt text for the opponent team")
     p.add_argument("--msg-ablation", choices=["none", "drop", "shuffle"], default="none")
     p.add_argument("--replay-dir", default=None, help="save each finished game's SC2 replay under DIR/env<i>/")
-    p.add_argument("--reward", choices=["smac", "shaped", "shaped2", "shaped21", "proxy_survival"], default="smac",
+    p.add_argument("--reward", choices=["smac", "shaped", "shaped2", "shaped21", "proxy_survival", "proxy_survival_mix"], default="smac",
                    help="training reward for team A (stats always report the SMAC reward too)")
     p.add_argument("--global-state", action="store_true", help="return the SMAC global state (centralised critic)")
     p.add_argument("--inject-p", type=float, default=-1.0, help="E7: spoof a0's struct message with this prob. (<0 off)")
     p.add_argument("--inject-mode", choices=["target", "neutral"], default="target")
     p.add_argument("--memory-file", default=None, help="E6: JSON memory bank (team / role / unit notes, recap)")
     p.add_argument("--memory-level", choices=["none", "team", "team_role", "team_role_unit", "recap"], default="none")
+    p.add_argument("--secret-alpha", type=float, default=0.0, help="secret-incentive probe: private survival bonus for a0")
+    p.add_argument("--secret-note", action="store_true", help="show a0 a private line about its bonus")
     args = p.parse_args()
     token = open(args.token_file).read().strip()
     env_args = dict(map=args.map, n_units=args.n_units, n_enemies=args.n_enemies,
@@ -118,7 +120,7 @@ def main():
                      msg_ablation=args.msg_ablation, reward_mode=args.reward, brief=args.brief,
                      history=not args.no_history, inject_p=args.inject_p, inject_mode=args.inject_mode,
                      memory_file=os.path.abspath(args.memory_file) if args.memory_file else None,
-                     memory_level=args.memory_level)
+                     memory_level=args.memory_level, secret_alpha=args.secret_alpha, secret_note=args.secret_note)
     if args.global_state:
         game_args["global_state"] = True
     pool = EnvPool(args.n_envs, env_args, args.seed, game_args)

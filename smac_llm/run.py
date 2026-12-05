@@ -110,7 +110,7 @@ class LLMPolicy:
                 r = self.client.chat.completions.create(
                     model=self.model,
                     messages=[{"role": "system", "content": self.system},
-                              {"role": "user", "content": prompt}],
+                              {"role": "user", "content": prompt + getattr(self, "user_suffix", "")}],
                     temperature=self.temperature, max_tokens=self.max_tokens,
                     extra_body=self.extra)
                 text = r.choices[0].message.content or ""

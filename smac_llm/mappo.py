@@ -30,6 +30,7 @@ import json
 import math
 import os
 import random
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -75,8 +76,10 @@ def generate_ids(model, tok, prompts, temperature, max_new_tokens, eval_sampling
         chunk = [_prefix(tok, p) for p in prompts[i:i + b]]
         try:
             enc = tok(chunk, return_tensors="pt", padding=True, add_special_tokens=False).to("cuda")
-            g = model.generate(**enc, max_new_tokens=max_new_tokens, do_sample=True,
-                               temperature=temperature, top_p=1.0, top_k=64 if eval_sampling else 0,
+            # Dec 2: temperature <= 0 = greedy decoding (evaluation-only decoding ablation)
+            samp = dict(do_sample=True, temperature=temperature, top_p=1.0, top_k=64 if eval_sampling else 0) \
+                if temperature > 0 else dict(do_sample=False, temperature=None, top_p=None, top_k=None)
+            g = model.generate(**enc, max_new_tokens=max_new_tokens, **samp,
                                repetition_penalty=1.0, pad_token_id=tok.pad_token_id,
                                return_dict_in_generate=True, output_scores=True)
         except torch.OutOfMemoryError:
@@ -172,13 +175,74 @@ def _new_ep(scen, team):
             "decisions": [], "info": {}}
 
 
+FB_ACT = __import__("re").compile(r'"action"\s*:\s*"(\w+)"')
+
+
+def _hpsh(u):
+    return (u["hp"] + u["sh"]) if u["hp"] > 0 else 0.0
+
+
+def feedback_moments(prev_units, units_after, dec_by_agent):
+    """Key moments of the step just played (team A): {agent: (prompt, action, outcome_text)}.
+    kill = an enemy this unit attacked died; hurt = lost >= 20% of its max HP+shield; retreat = moved at < 30% HP+shield
+    with an enemy visible. Outcome text has the same form as the commentator's training input (1 step instead of 3)."""
+    out = {}
+    if not prev_units or not units_after:
+        return out
+    en0 = {e["id"]: e for e in prev_units["enemies"]}; en1 = {e["id"]: e for e in units_after["enemies"]}
+    kills = sum(1 for k, e in en0.items() if e["hp"] > 0 and k in en1 and en1[k]["hp"] <= 0)
+    for a, d in dec_by_agent.items():
+        m = FB_ACT.search(d.get("reply") or "")
+        if not m:
+            continue
+        act = m[1]
+        u0 = next((u for u in prev_units["allies"] if str(u["id"]) == str(a)), None)
+        u1 = next((u for u in units_after["allies"] if str(u["id"]) == str(a)), None)
+        if not u0 or not u1 or u0["hp"] <= 0:
+            continue
+        mx = (u0["hp_max"] + u0["sh_max"]) or 1.0
+        key = (act.startswith("attack_e") and en0.get(int(act[8:]), {"hp": 0})["hp"] > 0
+               and en1.get(int(act[8:]), {"hp": 1})["hp"] <= 0)
+        key |= (_hpsh(u0) - _hpsh(u1)) >= 0.2 * mx
+        key |= act.startswith("move") and _hpsh(u0) < 0.3 * mx and "Visible enemies: none" not in (d.get("prompt") or "")
+        if not key:
+            continue
+        txt = (f"Over the next 1 step: this unit's HP+shield went {round(_hpsh(u0))} -> {round(_hpsh(u1))}"
+               + (" (it died)" if u1["hp"] <= 0 else "") + f"; enemy units killed by the team: {kills}. The game is still in progress.")
+        out[a] = (d.get("prompt") or "", act, (__import__("re").search(r'"msg"\s*:\s*"([^"]*)"', d.get("reply") or "") or [None, ""])[1], txt)
+    return out
+
+
+def live_feedback(model, tok, moments):
+    """4B commentator (adapter 'commentator') comments on each key moment; returns {agent: commentary}."""
+    if not moments:
+        return {}
+    from .commentary import SYSTEM as CSYS
+    keys = list(moments)
+    prompts = [SysPrompt(f"WHAT THE UNIT SAW:\n{p}\n\nITS DECISION: action {a}" + (f', message "{m}"' if m else ", no message")
+                         + f"\n\nWHAT HAPPENED NEXT: {o}", CSYS) for p, a, m, o in (moments[k] for k in keys)]
+    model.set_adapter("commentator")
+    try:
+        gen = generate_ids(model, tok, prompts, 0.3, 120, True)
+    finally:
+        model.set_adapter("default")
+    out = {}
+    for k, (_, _, text) in zip(keys, gen):
+        mm = __import__("re").search(r'"commentary"\s*:\s*"([^"]+)"', text or "")
+        if mm:
+            out[k] = mm[1]
+    return out
+
+
 def rollout(client, model, tok, n_episodes, temperature, max_new_tokens, scenarios=None, eval_sampling=False,
-            opponent=None):
+            opponent=None, feedback=False):
     """Plays n episodes. Against the built-in AI returns one record per game (team A). In self-play
     (server --opponent external) the same current model also plays team B, and a second record per game
     (team "B", with B's own rewards/credit/validity) is returned; both teams' decisions are training data."""
     pool = ThreadPoolExecutor(client.n)
     episodes, done_n = [], 0
+    reflect = os.environ.get("SMAC_PAR_REFLECT") == "1"   # Dec 2: a0 reflects after each game; lessons feed the next plan
+    lessons = {}
     while done_n < n_episodes:
         k = min(client.n, n_episodes - done_n)
         scen = [scenarios[done_n + i] if scenarios else None for i in range(k)]
@@ -193,8 +257,42 @@ def rollout(client, model, tok, n_episodes, temperature, max_new_tokens, scenari
         for i in range(k):
             eps[("A", i)]["opponent"] = "api" if (selfplay and opponent is not None) else ("self" if selfplay else "builtin")
         live = set(range(k))
+        plan_sys = {}
+        if os.environ.get("SMAC_PLAN_START") == "1" and opponent is None and not selfplay:
+            # Dec 3 (user): plan-aware MAPPO for the self-planning student. At step 0 the actor writes its own team
+            # guide from the start situation (same prompt as play.py / training); the guide is then in the system
+            # prompt of every decision of that game, in rollouts and in the PPO update (SysPrompt). The plan text
+            # itself is context, not a trained action.
+            from .par_data import plan_prompt, PLAN_HDR
+            U0s = []
+            for i in range(k):
+                al = []
+                for a, p in states[i]["prompts"].items():
+                    m = re.search(r"You are agent a\d+, an? (\w+) at \(([-\d.]+), ([-\d.]+)\), hp ([\d.]+)/", p)
+                    if m:
+                        al.append({"type": m[1], "x": float(m[2]), "y": float(m[3]), "hp": float(m[4])})
+                U0s.append({"allies": al, "enemies": []})
+            gp = generate_ids(model, tok, [SysPrompt(plan_prompt(U), SYSTEM["text"]) for U in U0s], temperature, 256, eval_sampling)
+            for i, (_, _, txt) in enumerate(gp):
+                m = re.search(r'"guide"\s*:\s*"((?:[^"\\]|\\.)*)"', txt or "", re.S)
+                g = " ".join(m.group(1).replace("\\n", " ").split()[:140]) if m else ""
+                plan_sys[i] = SYSTEM["text"] + PLAN_HDR + (g or "(none)")
+                eps[("A", i)]["plan_guide"] = g
+        fb = {i: {} for i in range(k)}   # live feedback (commentary on each unit's previous move), per env
         while live:
-            batch = [("A", i, a, SysPrompt(p, opponent.system) if opponent is not None else p)
+            def _with_fb(i, a, p):
+                c = fb[i].get(str(a))
+                if not c:
+                    return p
+                head, sep, tail = p.rpartition("Legal actions:")
+                return (head + f"FEEDBACK ON YOUR LAST MOVE: {c}\n" + sep + tail) if sep else p + f"\nFEEDBACK ON YOUR LAST MOVE: {c}"
+            if reflect:
+                from .par_data import add_lessons
+                for i in sorted(live):
+                    if states[i].get("step") == 0 and "0" in states[i]["prompts"]:
+                        states[i]["prompts"]["0"] = add_lessons(states[i]["prompts"]["0"], lessons.get(i, []))
+            batch = [("A", i, a, SysPrompt(p, opponent.system) if opponent is not None else
+                      (SysPrompt(p, plan_sys[i]) if i in plan_sys else (_with_fb(i, a, p) if feedback else p)))
                      for i in sorted(live) for a, p in states[i]["prompts"].items()]
             per_env = {}
             if selfplay and opponent is not None:   # team B = API model, run while the GPU generates for A
@@ -232,6 +330,12 @@ def rollout(client, model, tok, n_episodes, temperature, max_new_tokens, scenari
                     e["smac"].append(float(sm))
                     if tm == "A" and inf.get("units") is not None:
                         e.setdefault("units", []).append(inf["units"])   # unit states per step (standard metrics)
+                    if tm == "A" and feedback:
+                        t_ = len(e["rewards"]) - 1
+                        decs = {str(d["agent"]): d for d in e["decisions"] if d["t"] == t_}
+                        fb[i] = live_feedback(model, tok, feedback_moments(inf.get("units"), inf.get("units_after"), decs))
+                        if fb[i]:
+                            e.setdefault("feedback", []).append({"t": t_, **fb[i]})
                     if tm == "A" and "inject" in inf:
                         e.setdefault("inject", []).append(inf["inject"])   # E7 injection / shadow log
                     for d in e["decisions"]:
@@ -246,6 +350,15 @@ def rollout(client, model, tok, n_episodes, temperature, max_new_tokens, scenari
                                                  "dead_allies": inf.get("dead_enemies"),
                                                  "dead_enemies": inf.get("dead_allies")}
                     live.discard(i)
+                    if reflect and eps[("A", i)].get("units"):
+                        from .par_data import reflect_prompt
+                        rp = reflect_prompt(eps[("A", i)]["units"], bool(inf.get("battle_won")))
+                        _, _, rt = generate_ids(model, tok, [rp], temperature, 128, eval_sampling)[0]
+                        m = re.search(r'"reflection"\s*:\s*"([^"]*)', rt or "")
+                        ref = " ".join(m.group(1).split()[:60]) if m else None
+                        eps[("A", i)]["reflection"] = {"prompt": rp, "reply": rt, "lessons_before": list(lessons.get(i, []))}
+                        if ref:
+                            lessons.setdefault(i, []).append(ref)
         episodes += [eps[("A", i)] for i in range(k)] + \
             ([eps[("B", i)] for i in range(k)] if selfplay and opponent is None else [])
         done_n += k
@@ -407,7 +520,8 @@ def evaluate(args, client, model, tok, it, log):
     model.eval()
     model.config.use_cache = True
     scen = [args.eval_scenarios + j for j in range(args.eval_episodes)]
-    eps = rollout(client, model, tok, len(scen), args.eval_temperature, args.max_new_tokens, scen, eval_sampling=True)
+    eps = rollout(client, model, tok, len(scen), args.eval_temperature, args.max_new_tokens, scen, eval_sampling=True,
+                  feedback=bool(getattr(args, "feedback_adapter", None)))
     st = {"mode": "eval", "iter": it, "scenarios": [scen[0], scen[-1]], **ep_stats(eps),
           "wins": [int(bool(e["info"].get("battle_won"))) for e in eps]}
     print("eval", json.dumps(st), flush=True)
@@ -430,6 +544,9 @@ def main():
                    help="mappo: play each random map K times per iteration (episodes-per-iter / K maps)")
     p.add_argument("--temperature", type=float, default=1.0)
     p.add_argument("--max-new-tokens", type=int, default=64)
+    p.add_argument("--feedback-adapter", default=None,
+                   help="Dec 1: evaluation with LIVE FEEDBACK -- this commentator adapter comments on each unit's key moves "
+                        "and the comment is shown in the unit's next observation (ReAct-style)")
     p.add_argument("--gamma", type=float, default=0.99)
     p.add_argument("--lam", type=float, default=0.95)
     p.add_argument("--invalid-penalty", type=float, default=0.1)
@@ -477,6 +594,9 @@ def main():
 
     tok, model = load_model(args.model, args.adapter, 16, train=True)
     model.load_adapter(args.ref_adapter or args.adapter, adapter_name="ref", is_trainable=False)
+    if args.feedback_adapter:
+        model.load_adapter(args.feedback_adapter, adapter_name="commentator", is_trainable=False)
+        model.set_adapter("default")
     model.set_adapter("default")
     actor_params = [p_ for p_ in lora_params(model).values()]
     for p_ in lora_params(model, "ref").values():

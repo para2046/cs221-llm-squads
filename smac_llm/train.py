@@ -43,6 +43,7 @@ import torch
 import torch.nn.functional as F
 
 from .text_env import SYSTEM_PROMPT
+from .par_data import PLAN_HDR, plan_prompt
 
 
 # ------------------------------------------------------------------------------- model utils
@@ -71,8 +72,10 @@ def load_model(name: str, adapter: str | None, lora_r: int, train: bool):
 SYSTEM = {"text": SYSTEM_PROMPT}  # replaced by the env server's system prompt in online/eval mode
 
 
-def chat_prefix(tok, prompt: str) -> str:
-    msgs = [{"role": "system", "content": SYSTEM["text"]}, {"role": "user", "content": prompt}]
+def chat_prefix(tok, prompt: str, guide=None) -> str:
+    # Dec 3 (user): guide-conditioned training (SMAC_TRAIN_GUIDE=1): the decision's own team guide is in the system prompt
+    sys_t = SYSTEM["text"] if guide is None else SYSTEM["text"] + PLAN_HDR + guide
+    msgs = [{"role": "system", "content": sys_t}, {"role": "user", "content": prompt}]
     return tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
 
 
@@ -94,6 +97,10 @@ def canonical_reply(reply: str, keep_say: bool = False) -> str | None:
         out["say"] = " ".join(d["say"].split()[:12])
     if keep_say and isinstance(d.get("msg"), str) and d["msg"].strip():   # unified C2 channel
         out["msg"] = " ".join(d["msg"].split()[:8])
+    if isinstance(d.get("reflection"), str) and d["reflection"].strip():   # Dec 2 team reflection after a game
+        out["reflection"] = " ".join(d["reflection"].split()[:60])
+    if isinstance(d.get("plan"), str) and d["plan"].strip():   # Dec 2 plan-act mode: a0's team plan at step 0
+        out["plan"] = " ".join(d["plan"].split()[:40])
     return json.dumps(out)
 
 
@@ -111,14 +118,14 @@ def end_of_turn(tok) -> str:
 
 
 def seq_logprobs(model, tok, prefixes: list[str], completions: list[str], max_len=2048,
-                 per_token=False):
+                 per_token=False, no_end: list[bool] | None = None):
     """Sum of token log-probs of each completion (plus end-of-turn) given its prefix: (B,) tensor.
     per_token=True returns (token log-probs (B,K), mask (B,K)) instead."""
     end = end_of_turn(tok)
     ids, labels = [], []
-    for p, c in zip(prefixes, completions):
+    for j, (p, c) in enumerate(zip(prefixes, completions)):
         pi = tok(p, add_special_tokens=False)["input_ids"]
-        ci = tok(c + end, add_special_tokens=False)["input_ids"]
+        ci = tok(c + ("" if no_end and no_end[j] else end), add_special_tokens=False)["input_ids"]
         x = (pi + ci)[-max_len:]
         lab = ([-100] * len(pi) + ci)[-max_len:]
         ids.append(x)
@@ -335,17 +342,41 @@ def load_teacher(paths: list[str], gamma: float, keep_say: bool = False):
                     out[i] = g2
                 dmg_rtg[a] = out
         proxy = _proxy_rtg(steps, ep["summary"], gamma) if AWR_PROXY[0] != "none" else {}
+        # games where no unit ever sent a message (rule bots): their replies get the action-only prefix target
+        silent_game = keep_say and not os.environ.get("SMAC_PAR") == "1" and not any('"msg"' in (canonical_reply(r["reply"], True) or "")
+                                           for st in steps for r in (st.get("agents") or st.get("team_a") or []))
+        use_guide = os.environ.get("SMAC_TRAIN_GUIDE") == "1"
+        cur_guide = (ep["summary"].get("guide_before") or "(empty: this is the first game)") if use_guide else None
+        if use_guide and os.environ.get("SMAC_TRAIN_PLAN") == "1" and ep["summary"].get("guide_before") and steps \
+                and "units" in steps[0]:
+            # planning example: the start-of-game situation -> the guide the self-improving teacher played this game with
+            a0 = str(steps[0]["units"]["allies"][0]["id"])
+            for _ in range(int(os.environ.get("SMAC_PLAN_REPEAT", "15"))):
+                data.append({"prompt": plan_prompt(steps[0]["units"]), "target": json.dumps({"guide": ep["summary"]["guide_before"]}),
+                             "prefix_only": False, "rtg": rtg[0], "agent": a0, "scen": ep["summary"].get("scenario"),
+                             "rtg_dmg": dmg_rtg.get(a0, [0.0] * len(steps))[0], "rtg_proxy": 0.0,
+                             "feat": _state_feat(steps[0].get("units"), a0, 0), "t": 0, "ep_return": ep["summary"]["return"],
+                             "won": ep["summary"]["won"], "ep": str(key), "guide": None, "plan": True})
         for i, s in enumerate(steps):
+            if use_guide and s.get("guide_mid"):
+                cur_guide = s["guide_mid"]
             for r in (s.get("agents") or s.get("team_a") or []):
                 tgt = canonical_reply(r["reply"], keep_say)
+                prefix_only = False
+                if tgt and silent_game:
+                    # Nov 30 (user: "mix the data so the model does not forget to send messages"): a reply without a
+                    # message trains only '{"action": "X", "' -- the action and the fact that another key follows --
+                    # never an action-only reply that ends the turn.
+                    tgt, prefix_only = tgt[:-1] + ', "', True
                 if tgt and r["valid"]:
                     a = str(r.get("agent"))
-                    data.append({"prompt": r["prompt"], "target": tgt, "rtg": rtg[i],
+                    data.append({"prompt": r["prompt"], "target": tgt, "prefix_only": prefix_only, "rtg": rtg[i], "agent": a,
+                                 "scen": ep["summary"].get("scenario"),
                                  "rtg_dmg": dmg_rtg.get(a, [0.0] * len(steps))[i],
                                  "rtg_proxy": proxy.get(a, [0.0] * len(steps))[i],
                                  "feat": _state_feat(s.get("units"), a, s["step"]),
                                  "t": s["step"], "ep_return": ep["summary"]["return"],
-                                 "won": ep["summary"]["won"], "ep": str(key)})
+                                 "won": ep["summary"]["won"], "ep": str(key), "guide": cur_guide})
     return data
 
 
@@ -365,7 +396,24 @@ def run_bc(args, tok, model):
         if args.awr_proxy != "none":   # reward-hacking study: train on the misspecified proxy INSTEAD of the aligned return
             ret = [d["rtg_proxy"] for d in data]
             print(f"awr: training reward = proxy '{args.awr_proxy}' (misspecified, E5b)", flush=True)
-        if args.awr_baseline == "state" and all(d["feat"] for d in data):
+        if args.awr_baseline == "map":
+            # Dec 1: SAME-MAP baseline. Games of the same map (scenario id) played several times: the baseline of a
+            # decision is the mean return at the same step over the plays of that map, so the lineup's luck cancels.
+            # Decisions without repeated plays fall back to the state baseline below.
+            grp = {}
+            for d, r_ in zip(data, ret):
+                if d.get("scen") is not None:
+                    grp.setdefault((d["scen"], d["t"]), {}).setdefault(d["ep"], []).append(r_)
+            base_m = {k: sum(sum(v) / len(v) for v in eps.values()) / len(eps) for k, eps in grp.items() if len(eps) >= 2}
+            advs = [r_ - base_m[(d.get("scen"), d["t"])] if (d.get("scen"), d["t"]) in base_m else None
+                    for d, r_ in zip(data, ret)]
+            print(f"awr: same-map baseline for {sum(a is not None for a in advs)} of {len(data)} decisions", flush=True)
+            if any(a is None for a in advs):
+                X = torch.tensor([d["feat"] for d in data], dtype=torch.float64)
+                y = torch.tensor(ret, dtype=torch.float64)[:, None]
+                pred = (X @ torch.linalg.lstsq(X, y).solution).squeeze(1).tolist()
+                advs = [a if a is not None else r_ - p_ for a, r_, p_ in zip(advs, ret, pred)]
+        elif args.awr_baseline == "state" and all(d["feat"] for d in data):
             # baseline = least-squares fit of the return on state features (team + the acting unit)
             X = torch.tensor([d["feat"] for d in data], dtype=torch.float64)
             y = torch.tensor(ret, dtype=torch.float64)[:, None]
@@ -380,11 +428,22 @@ def run_bc(args, tok, model):
                 by_t.setdefault(d["t"], []).append(r_)
             base = {t: sum(v) / len(v) for t, v in by_t.items()}
             advs = [r_ - base[d["t"]] for d, r_ in zip(data, ret)]
+        if args.awr_adv_file:   # Dec 2: precomputed GAE advantages from the learned value model (smac_llm/gae_adv.py)
+            ext = json.load(open(args.awr_adv_file))
+            got = [ext.get(f"{d['ep']}|{d['t']}|{d['agent']}") for d in data]
+            print(f"awr: advantages from {args.awr_adv_file}: {sum(g is not None for g in got)} of {len(data)} decisions", flush=True)
+            data = [d for d, g in zip(data, got) if g is not None]
+            advs = [g for g in got if g is not None]
+            mu = sum(advs) / len(advs)
+            advs = [x - mu for x in advs]
         sd = (sum(a * a for a in advs) / len(advs)) ** 0.5 + 1e-6
         data = [dict(d, w=min(math.exp(a / sd / args.awr_beta), 20.0)) for d, a in zip(data, advs)]
     if args.min_weight > 0:
         data = [d for d in data if d["w"] >= args.min_weight]
-    print(f"training on {len(data)} decisions, mean weight {sum(d['w'] for d in data)/len(data):.3f}")
+    if args.max_train and len(data) > args.max_train:   # uniform subsample (keeps the AWR weights) to fit the time budget
+        data = random.Random(0).sample(data, args.max_train)
+    W_MEAN = sum(d["w"] for d in data) / len(data)
+    print(f"training on {len(data)} decisions, mean weight {W_MEAN:.3f}; weight norm {args.awr_norm}")
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=args.lr)
     log = open(Path(args.out) / "train_log.jsonl", "a")
     step = 0
@@ -393,10 +452,12 @@ def run_bc(args, tok, model):
         for i in range(0, len(data), args.batch):
             b = data[i:i + args.batch]
             try:
-                lp = seq_logprobs(model, tok, [chat_prefix(tok, d["prompt"]) for d in b],
-                                  [d["target"] for d in b])
+                lp = seq_logprobs(model, tok, [chat_prefix(tok, d["prompt"], d.get("guide")) for d in b],
+                                  [d["target"] for d in b], no_end=[d.get("prefix_only", False) for d in b])
                 w = torch.tensor([d["w"] for d in b], device="cuda")
-                loss = -(w * lp).sum() / w.sum()
+                # Dec 2: 'global' divides by the dataset mean weight, so the AWR weights really scale each example's
+                # gradient; 'batch' (old default) divides by the batch's weight sum, which CANCELS them at --batch 1
+                loss = (-(w * lp).sum() / (W_MEAN * len(b))) if args.awr_norm == "global" else (-(w * lp).sum() / w.sum())
                 (loss / args.grad_accum).backward()
             except torch.OutOfMemoryError:   # rare very long prompt: skip it
                 lp = loss = None
@@ -880,11 +941,15 @@ def main():
     p.add_argument("--weighting", choices=["filter", "awr"], default="awr")
     p.add_argument("--keep-frac", type=float, default=0.5)
     p.add_argument("--awr-beta", type=float, default=1.0)
-    p.add_argument("--awr-baseline", choices=["step", "state"], default="step",
+    p.add_argument("--awr-baseline", choices=["step", "state", "map"], default="step",
                    help="AWR baseline: mean return at the same step (original) or a linear fit on state features")
     p.add_argument("--awr-credit", choices=["team", "unit", "unit_shuffle"], default="team",
                    help="unit: add the acting unit's own damage-dealt return (credit split among attackers)")
     p.add_argument("--awr-dmg-coef", type=float, default=1.0)
+    p.add_argument("--awr-adv-file", default=None, help="Dec 2: JSON of precomputed advantages (smac_llm/gae_adv.py)")
+    p.add_argument("--awr-norm", choices=["batch", "global"], default="batch",
+                   help="Dec 2: 'global' = divide by the dataset mean weight (weights take effect at --batch 1)")
+    p.add_argument("--max-train", type=int, default=0, help="bc: uniform subsample of the weighted decisions")
     p.add_argument("--awr-proxy", choices=["none", "survival", "lasthit", "message", "length"], default="none",
                    help="reward-hacking study: replace the return by a misspecified proxy")
     p.add_argument("--epochs", type=int, default=2)

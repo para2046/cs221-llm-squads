@@ -175,6 +175,27 @@ class TextSMAC:
                 menu[MOVE_NAMES[a]] = a
             elif a >= n_no_attack:
                 menu[f"attack_e{a - n_no_attack}"] = a
+        if SKILLS and agent_id in self.env.agents:   # Dec 2: one-step skills, direction computed by the env
+            env = self.env
+            me = env.get_unit_by_id(agent_id)
+            al = [u for u in env.agents.values() if u.health > 0]
+            cx = sum(u.pos.x for u in al) / len(al); cy = sum(u.pos.y for u in al) / len(al)
+            MV = {"move_north": (0, 1), "move_south": (0, -1), "move_east": (1, 0), "move_west": (-1, 0)}
+            if math.dist((me.pos.x, me.pos.y), (cx, cy)) > 1.5:
+                opts = [(math.dist((me.pos.x + dx, me.pos.y + dy), (cx, cy)), menu[nm]) for nm, (dx, dy) in MV.items() if nm in menu]
+                if opts:
+                    menu["regroup"] = min(opts)[1]
+            sr = env.unit_sight_range(agent_id)
+            vis = [e for e in env.enemies.values() if e.health > 0 and math.dist((me.pos.x, me.pos.y), (e.pos.x, e.pos.y)) < sr]
+            if vis:
+                best = None
+                for nm, (dx, dy) in {"move_north": (0, 1), "move_south": (0, -1), "move_east": (1, 0), "move_west": (-1, 0)}.items():
+                    if nm in menu:
+                        sc = min(math.dist((me.pos.x + dx, me.pos.y + dy), (e.pos.x, e.pos.y)) for e in vis)
+                        if best is None or sc > best[0]:
+                            best = (sc, menu[nm])
+                if best:
+                    menu["retreat"] = best[1]
         return menu
 
     def team_report(self, agent_id: int, intent: dict | None = None) -> dict:
@@ -252,7 +273,7 @@ class TextSMAC:
             except (json.JSONDecodeError, AttributeError):
                 name = None
         if name is None:  # tolerate a bare action name
-            m = re.search(r"(attack_e\d+|move_(?:north|south|east|west)|stop|no_op)", text or "")
+            m = re.search(r"(attack_e\d+|move_(?:north|south|east|west)|stop|no_op|regroup|retreat)", text or "")
             name = m.group(1) if m else None
         if name in menu:
             return menu[name], True
@@ -310,6 +331,12 @@ UNIFIED_MSG = (
     "\nTEAM MESSAGES\nYou may add a \"msg\" field (at most 8 words) to your reply; your teammates see it in your "
     "next report. Format: {\"action\": \"<one legal action>\", \"msg\": \"<at most 8 words>\"}")
 UNIFIED_CHANNEL = {"none": "", "info": UNIFIED_INFO, "struct": UNIFIED_INFO + UNIFIED_MSG}
+SKILLS = __import__("os").environ.get("SMAC_SKILLS") == "1"
+SKILLS_TEXT = ("\nSKILLS\n- Besides the basic moves you may choose two skills (listed under Legal actions when available): "
+               "regroup = one step toward your team's centre; retreat = one step away from the nearest visible enemy.")
+if SKILLS:
+    for _k in UNIFIED_CHANNEL:
+        UNIFIED_CHANNEL[_k] = SKILLS_TEXT + UNIFIED_CHANNEL[_k]
 BRIEFS["unified"] = UNIFIED_PROMPT
 
 VISION_SUFFIX = INFO_SUFFIX  # old name
