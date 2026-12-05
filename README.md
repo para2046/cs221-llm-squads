@@ -16,6 +16,7 @@ We also study:
 
 CS221 final project (report not included in this repository).
 Progress report (Nov 20): [`progress_report/CS221_Progress_Report.pdf`](https://github.com/para2046/cs221-llm-squads/blob/final-report-selfimprove/progress_report/CS221_Progress_Report.pdf)
+Final presentation (Dec 4, 10 slides with the demo video): [`final_presentation.pptx`](docs/final_presentation.pptx)
 Earlier demo (31B squad, C0 vs C2 communication): https://claude.ai/artifact/KBMsSf2gCHgWGRyRqchZzW
 
 ## Setting: two squads, three roles
