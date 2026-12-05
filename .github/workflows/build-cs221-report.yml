@@ -6,6 +6,7 @@ on:
       - '.github/workflows/build-cs221-report.yml'
       - 'report_final/main.tex'
       - 'report_final/references.bib'
+      - 'result_analysis/final_behavior_comparison.py'
   workflow_dispatch:
 permissions:
   contents: write
