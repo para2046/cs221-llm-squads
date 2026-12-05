@@ -37,7 +37,7 @@ jobs:
           import re
           from pathlib import Path
           log = Path('report_final/main.log').read_text(errors='replace')
-          pages = [int(x) for x in re.findall(r'CS221_BODY_PAGE_COUNT=(\\d+)', log)]
+          pages = [int(x) for x in re.findall(r'CS221_BODY_PAGE_COUNT=(\d+)', log)]
           if not pages: raise RuntimeError('Missing main-body page-count marker from LaTeX')
           print('MAIN_BODY_PAGE_COUNT', pages[-1])
           if pages[-1] > 9: raise RuntimeError(f'Main body is {pages[-1]} pages; must not exceed 9')
