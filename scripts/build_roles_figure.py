@@ -16,13 +16,13 @@ GROUND, PANEL, LINE, INK, SOFT, MUTED = (11, 16, 24), (18, 26, 38), (36, 50, 74)
 TEAL, ORANGE, RED, BLUE, SHIELD, HP = (67, 209, 200), (242, 162, 58), (235, 80, 70), (90, 150, 255), (79, 195, 255), (111, 220, 140)
 
 ROLES = [
-    dict(name="Zealot", job="Melee front line", share="45%", ours=(712, 440, 812, 540), enemy=(1022, 630, 1105, 720), trim=0.50,
+    dict(name="Zealot", job="Melee front line", share="45%", ours=(712, 440, 812, 540), enemy=(1014, 628, 1114, 722), trim=0.82,
          hp=100, sh=50, rng=0.1, rng_txt="melee", spd=2.25,
          lines=["Must walk up to its target", "before it can hit. Two blades,", "8 damage each per attack."]),
-    dict(name="Stalker", job="Ranged damage", share="45%", ours=(445, 322, 565, 440), enemy=(1012, 425, 1112, 520), trim=0.64,
+    dict(name="Stalker", job="Ranged damage", share="45%", ours=(445, 322, 565, 440), enemy=(1012, 425, 1112, 520), trim=0.82,
          hp=80, sh=80, rng=6, rng_txt="6", spd=2.95,
          lines=["Fastest unit; shoots from range 6.", "Outranges zealots, but has less", "health than a zealot."]),
-    dict(name="Colossus", job="Heavy, area damage", share="10%", ours=(160, 302, 325, 520), enemy=(1150, 330, 1315, 548), trim=0.90,
+    dict(name="Colossus", job="Heavy, area damage", share="10%", ours=(160, 302, 325, 520), enemy=(1150, 330, 1315, 548), trim=0.82,
          hp=200, sh=150, rng=7, rng_txt="7", spd=2.25,
          lines=["Most health and shield, longest", "range. Its beam also hits every", "enemy along a short line."]),
 ]
@@ -47,7 +47,7 @@ def portrait(box, size, w, h):
     from PIL import ImageFilter
     src = Image.open(FIG2).convert("RGB")
     x0, y0, x1, y1 = box
-    sc = size * h / (y1 - y0)                       # tile pixels per source pixel
+    sc = min(size * h / (y1 - y0), 0.94 * w / (x1 - x0))   # tile pixels per source pixel; fit height and width
     ww, wh = w / sc, h / sc                         # source window
     cx, bottom = (x0 + x1) / 2, y1 + 0.05 * wh      # unit centred, standing near the bottom
     win = (cx - ww / 2, bottom - wh, cx + ww / 2, bottom)
