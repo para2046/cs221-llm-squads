@@ -101,7 +101,7 @@ def metrics(path):
                             c["high_spread"]+=1
                             c["regroup_high"]+=action=="regroup"
                     else: c["spread_missing"]+=1
-                    if enemies: visible=True
+                    if inr: step_first_contact=True
                     if enemies and not inr:
                         c["enemy_far"]+=1
                         nearest=min(enemies,key=lambda e:e["dist"])
@@ -114,7 +114,7 @@ def metrics(path):
                         if action.startswith("attack_e"):
                             c["attack_inrange"]+=1
                             chosen=action.split("_")[-1]
-                            c["weakest_attack"] += chosen==min(inr,key=lambda e:e["hs"])["id"][1:]
+                            c["weakest_attack"] += chosen==min(inr,key=lambda e:e["hs"])["id"]
                     if maxhp>0 and hp/maxhp < .35 and enemies:
                         situation="low_hp"
                     elif not enemies: situation="no_enemy"
@@ -150,7 +150,7 @@ def metrics(path):
                     initial_spread=spreads[0]
                 if before_contact and spreads and spreads[0]<=4:
                     got_together=True
-                if visible:
+                if step_first_contact:
                     before_contact=False
                 c["steps"]+=1
     if c: raise ValueError("unterminated game in "+str(path))
@@ -173,7 +173,7 @@ def summary(rows):
       "say_do":("saydo","named_msg"),
       "finish_calls":("finish_msg","dec"),
       "regroup_when_spread_gt4":("regroup_high","high_spread"),
-      "gather_before_contact":("gathered_before_contact","scattered"),
+      "gather_before_attack_range":("gathered_before_contact","scattered"),
       "invalid_orders":("invalid","dec"),
     }
     rates={k:ratio(c,*pair) for k,pair in keys.items()}
